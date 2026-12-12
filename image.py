@@ -33,7 +33,8 @@ class ImageEngine:
 
     def _fetch_pollinations(self, prompt: str, width: int, height: int, seed: int) -> bytes | None:
         encoded = urllib.parse.quote(prompt)
-        url = f"https://pollinations.ai{encoded}?width={width}&height={height}&seed={seed}&nologo=true"
+        base = "https://pollinations.ai"
+        url = f"{base}/prompt/{encoded}?width={width}&height={height}&seed={seed}&nologo=true"
         try:
             resp = requests.get(url, timeout=45)
             if resp.status_code == 200 and len(resp.content) > 1024:
@@ -46,7 +47,8 @@ class ImageEngine:
         hf_token = os.getenv("HF_TOKEN")
         if not hf_token:
             return None
-        url = "https://huggingface.co"
+        base = "https://huggingface.co"
+        url = f"{base}/models/black-forest-labs/FLUX.1-schnell"
         headers = {"Authorization": f"Bearer {hf_token}"}
         try:
             resp = requests.post(url, headers=headers, json={"inputs": prompt}, timeout=60)
@@ -55,4 +57,3 @@ class ImageEngine:
         except Exception:
             pass
         return None
-          
