@@ -5,7 +5,7 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 import requests
-from core.validator import validate_file
+from core.validator import ValidationError
 
 class ImageEngine:
     extension = ".png"
@@ -28,7 +28,8 @@ class ImageEngine:
             raise RuntimeError("All image generation providers failed or timed out.")
 
         temp_path.write_bytes(img_bytes)
-        validate_file(temp_path, min_bytes=1024)
+        if not temp_path.exists() or temp_path.stat().st_size < 1024:
+            raise ValidationError("Generated image file is empty or too small.")
         return temp_path
 
     def _fetch_pollinations(self, prompt: str, width: int, height: int, seed: int) -> bytes | None:
