@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AURORA Creation Engine</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #0b1120; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; }
+    header { background: #0f172a; border-bottom: 1px solid #1e293b; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { font-size: 1.05rem; font-weight: 700; color: #38bdf8; letter-spacing: 0.5px; }
+    header span { font-size: 0.75rem; background: #064e3b; color: #34d399; padding: 3px 9px; border-radius: 99px; font-weight: 600; }
+    #chat { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 85%; padding: 12px 15px; border-radius: 14px; font-size: 0.92rem; line-height: 1.45; word-wrap: break-word; }
+    .bot { background: #1e293b; align-self: flex-start; border-bottom-left-radius: 4px; color: #e2e8f0; }
+    .user { background: #0284c7; align-self: flex-end; border-bottom-right-radius: 4px; color: #fff; }
+    .dl-btn { display: inline-block; margin-top: 10px; background: #10b981; color: #022c22; font-weight: 700; text-decoration: none; padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; }
+    .preview-img { max-width: 100%; border-radius: 8px; margin-top: 10px; display: block; }
+    .preview-vid { max-width: 100%; border-radius: 8px; margin-top: 10px; display: block; }
+    .controls { background: #0f172a; border-top: 1px solid #1e293b; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .engines { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .eng-btn { background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 6px 12px; border-radius: 99px; font-size: 0.8rem; cursor: pointer; white-space: nowrap; }
+    .eng-btn.active { background: #0284c7; color: #fff; border-color: #38bdf8; font-weight: 600; }
+    .input-row { display: flex; gap: 8px; }
+    input { flex: 1; background: #1e293b; border: 1px solid #334155; color: #fff; padding: 11px 14px; border-radius: 10px; font-size: 0.92rem; outline: none; }
+    button.send { background: #38bdf8; color: #0f172a; border: none; padding: 0 18px; border-radius: 10px; font-weight: 700; cursor: pointer; }
+    button.send:disabled { opacity: 0.5; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⚡ AURORA Creation Engine</h1>
+    <span>● 6 Engines Online</span>
+  </header>
+
+  <div id="chat">
+    <div class="msg bot">
+      Welcome to <b>AURORA Creation Engine</b>! Pick an engine below, describe what you want to create (or paste JSON), and I will build &amp; validate your real file.
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="engines" id="engineBar">
+      <button class="eng-btn active" data-eng="image">🖼️ AI Image</button>
+      <button class="eng-btn" data-eng="video">🎬 AI Video</button>
+      <button class="eng-btn" data-eng="spreadsheet">📊 Excel</button>
+      <button class="eng-btn" data-eng="presentation">📽️ Slides</button>
+      <button class="eng-btn" data-eng="document">📄 Word Doc</button>
+      <button class="eng-btn" data-eng="design">🎨 Chart PNG</button>
+    </div>
+    <div class="input-row">
+      <input id="promptInput" type="text" placeholder="Describe what to create..." />
+      <button class="send" id="sendBtn">Create</button>
+    </div>
+  </div>
+
+  <script>
+    let currentEngine = "image";
+    const chat = document.getElementById("chat");
+    const input = document.getElementById("promptInput");
+    const sendBtn = document.getElementById("sendBtn");
+
+    const placeholders = {
+      image: "e.g. Futuristic AI command center in Benin City, 4k...",
+      video: "e.g. Welcome to Aurora, the future of AI creation...",
+      spreadsheet: "e.g. Q4 Sales Report (or paste JSON rows)...",
+      presentation: "e.g. Aurora Product Launch Pitch Deck...",
+      document: "e.g. Annual Operations Summary Report...",
+      design: "e.g. Monthly User Growth Chart..."
+    };
+
+    document.querySelectorAll(".eng-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".eng-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentEngine = btn.dataset.eng;
+        input.placeholder = placeholders[currentEngine];
+      });
+    });
+
+    function addMsg(html, sender) {
+      const div = document.createElement("div");
+      div.className = "msg " + sender;
+      div.innerHTML = html;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+      return div;
+    }
+
+    function buildPayload(engine, text) {
+      const trimmed = text.trim();
+      if (trimmed.startsWith("{")) {
+        const parsed = JSON.parse(trimmed);
+        if (!parsed.engine_type) parsed.engine_type = engine;
+        return parsed;
+      }
+      if (engine === "image") {
+        return { engine_type: "image", title: trimmed.slice(0, 50), data: { prompt: trimmed } };
+      }
+      if (engine === "video") {
+        const parts = trimmed.split(/[.!?]+/).map(s => s.trim()).filter(Boolean);
+        const scenes = (parts.length ? parts : [trimmed]).map(s => ({ prompt: s, narration: s }));
+        return { engine_type: "video", title: trimmed.slice(0, 50), data: { scenes } };
+      }
+      if (engine === "spreadsheet") {
+        return {
+          engine_type: "spreadsheet",
+          title: trimmed,
+          data: {
+            rows: [
+              { category: "Q1", value: 12500 },
+              { category: "Q2", value: 18400 },
+              { category: "Q3", value: 22100 },
+              { category: "Q4", value: 29800 }
+            ],
+            category_key: "category",
+            value_key: "value"
+          }
+        };
+      }
+      if (engine === "presentation") {
+        return {
+          engine_type: "presentation",
+          title: trimmed,
+          data: {
+            subtitle: "Generated by AURORA Creation Engine",
+            slides: [
+              { title: "Overview", bullets: [trimmed, "Deterministic engine execution", "Zero provider lock-in"], notes: "Opening slide" },
+              { title: "Key Next Steps", bullets: ["Review generated output", "Export to workspace"], notes: "Closing slide" }
+            ]
+          }
+        };
+      }
+      if (engine === "document") {
+        return {
+          engine_type: "document",
+          title: trimmed,
+          data: {
+            subtitle: "AURORA Automated Report",
+            sections: [{ heading: "Summary", paragraphs: [trimmed], bullets: ["Validated output", "Structured formatting"] }]
+          }
+        };
+      }
+      return {
+        engine_type: "design",
+        title: trimmed,
+        data: {
+          kind: "chart",
+          rows: [{ category: "Jan", value: 120 }, { category: "Feb", value: 190 }, { category: "Mar", value: 260 }],
+          category_key: "category",
+          value_key: "value"
+        }
+      };
+    }
+
+    async function handleSend() {
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      addMsg(`<b>[${currentEngine.toUpperCase()}]</b> ${text}`, "user");
+      const statusMsg = addMsg("⏳ Building & validating your file...", "bot");
+      sendBtn.disabled = true;
+
+      try {
+        const payload = buildPayload(currentEngine, text);
+        const res = await fetch("/api/v1/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) {
+          const err = await res.text();
+          statusMsg.innerHTML = `❌ Error (${res.status}): ${err}`;
+          return;
+        }
+
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const disp = res.headers.get("Content-Disposition") || "";
+        const match = disp.match(/filename="?([^"]+)"?/);
+        const filename = match ? match[1] : `aurora_${currentEngine}_output`;
+
+        let preview = "";
+        if (blob.type.startsWith("image/")) {
+          preview = `<img src="${url}" class="preview-img" />`;
+        } else if (blob.type.startsWith("video/")) {
+          preview = `<video src="${url}" controls class="preview-vid"></video>`;
+        }
+
+        statusMsg.innerHTML = `✅ <b>${filename}</b> is ready!${preview}<br><a href="${url}" download="${filename}" class="dl-btn">⬇️ Download File</a>`;
+      } catch (e) {
+        statusMsg.innerHTML = `❌ Request failed: ${e.message}`;
+      } finally {
+        sendBtn.disabled = false;
+      }
+    }
+
+    sendBtn.addEventListener("click", handleSend);
+    input.addEventListener("keydown", e => { if (e.key === "Enter") handleSend(); });
+  </script>
+</body>
+</html>
