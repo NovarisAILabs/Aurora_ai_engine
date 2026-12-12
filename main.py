@@ -12,13 +12,11 @@ from pathlib import Path
 from typing import Dict
 
 # Automatically resolve core.* and engines.* whether in subfolders or at root
-_ROOT = Path(__file__).resolve().parent
-for _pkg in ("core", "engines"):
-    _pkg_dir = _ROOT / _pkg
-    if not _pkg_dir.is_dir() and _pkg not in sys.modules:
-        _mod = types.ModuleType(_pkg)
-        _mod.__path__ = [str(_ROOT)]
-        sys.modules[_pkg] = _mod
+_ROOT = str(Path(__file__).resolve().parent)
+import core, engines
+core.__path__.append(_ROOT)
+engines.__path__.append(_ROOT)
+
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
