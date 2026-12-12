@@ -1,0 +1,48 @@
+"""Pydantic JSON contracts for AURORA Creation Engine requests and blueprints."""
+
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+EngineType = Literal["spreadsheet", "presentation", "document", "design"]
+
+
+class ChartSpec(BaseModel):
+    """A chart blueprint shared by spreadsheet and design engines."""
+
+    type: Literal["bar", "line", "pie", "doughnut"] = "bar"
+    title: Optional[str] = None
+    labels: List[str] = Field(default_factory=list)
+    series: List[float] = Field(default_factory=list)
+
+
+class StatSummary(BaseModel):
+    """Deterministic aggregate produced by the math engine."""
+
+    count: int = 0
+    sum: float = 0.0
+    mean: float = 0.0
+    min: float = 0.0
+    max: float = 0.0
+    median: float = 0.0
+    std_dev: float = 0.0
+
+
+class CreationRequest(BaseModel):
+    """Payload accepted by POST /api/v1/create."""
+
+    engine_type: EngineType
+    title: str = Field(min_length=1, max_length=200)
+    data: Dict[str, Any] = Field(default_factory=dict)
+    theme: Optional[Dict[str, Any]] = None
+
+
+class CreationMetadata(BaseModel):
+    """Post-build report attached to every artifact."""
+
+    engine: EngineType
+    rows_processed: int = 0
+    calculations_performed: List[str] = Field(default_factory=list)
+    validation_passed: bool = True
+    file_size_bytes: int = 0
+    duration_ms: int = 0

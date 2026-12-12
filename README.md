@@ -1,0 +1,167 @@
+# AURORA Creation Engine
+
+A modular Python FastAPI backend that generates real downloadable files — Excel spreadsheets, PowerPoint presentations, Word documents, and PNG graphics — through a hybrid architecture: independent specialist engines built on a shared core for math, rendering, and validation.
+
+## Architecture
+
+```
+main.py                  FastAPI entry point + Creation Orchestrator
+schemas.py               Pydantic JSON contracts (requests, blueprints)
+core/math_engine.py      Deterministic aggregation + safe formula evaluation
+core/validator.py        File integrity checks, non-empty output checks, temp cleanup
+engines/spreadsheet.py   openpyxl -> .xlsx (formulas, charts, styling)
+engines/presentation.py  python-pptx -> .pptx (titles, bullets, speaker notes)
+engines/document.py      python-docx -> .docx (headings, paragraphs, tables)
+engines/design.py        Pillow -> .png (bar/line/pie charts, banners)
+```
+
+Every request flows: Orchestrator -> engine -> math engine (numbers first) -> file build -> validator (signature, size, non-empty) -> downloadable `FileResponse`.
+
+## Run locally
+
+```bash
+pip install -r requirements.txt
+uvicorn main:app --reload
+```
+
+Open the interactive API docs at http://localhost:8000/docs — paste any payload below into `POST /api/v1/create`.
+
+## Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Service status + loaded engines |
+| POST | `/api/v1/create` | Create a file and return it as a download |
+
+## Sample payloads
+
+### 1. Spreadsheet (.xlsx)
+
+```json
+{
+  "engine_type": "spreadsheet",
+  "title": "Q3 Regional Sales",
+  "data": {
+    "rows": [
+      {"category": "North", "value": 12500},
+      {"category": "South", "value": 9800},
+      {"category": "East", "value": 14300},
+      {"category": "West", "value": 8700}
+    ],
+    "category_key": "category",
+    "value_key": "value",
+    "chart": {"type": "bar", "title": "Sales by Region", "labels": ["North", "South", "East", "West"], "series": [12500, 9800, 14300, 8700]},
+    "formulas": {"Growth Margin": "(14300 - 8700) / 14300 * 100", "Target Delta": "9800 + 12500"}
+  },
+  "theme": {"primary": "1F4E79", "accent": "DDEBF7", "font": "Calibri"}
+}
+```
+
+### 2. Presentation (.pptx)
+
+```json
+{
+  "engine_type": "presentation",
+  "title": "Aurora Product Launch",
+  "data": {
+    "subtitle": "Prepared by the Strategy Team",
+    "slides": [
+      {
+        "title": "Market Overview",
+        "bullets": ["Market grew 18% year over year", "Two direct competitors exited", "Customer demand shifting to cloud"],
+        "notes": "Open with the growth stat; mention competitor exits only if asked."
+      },
+      {
+        "title": "Launch Plan",
+        "bullets": ["Beta in March", "Pricing review in April", "General availability in May"],
+        "notes": "Emphasize the beta signup deadline."
+      }
+    ],
+    "stats_rows": [
+      {"value": 120}, {"value": 340}, {"value": 280}, {"value": 410}
+    ],
+    "value_key": "value"
+  },
+  "theme": {"primary": "1F4E79", "accent": "2E9BD6", "font": "Calibri"}
+}
+```
+
+### 3. Document (.docx)
+
+```json
+{
+  "engine_type": "document",
+  "title": "Annual Operations Report",
+  "data": {
+    "subtitle": "Fiscal Year Summary",
+    "sections": [
+      {
+        "heading": "Executive Summary",
+        "paragraphs": ["Operations met all core SLA targets.", "Cost per unit fell for the third year running."],
+        "bullets": ["Uptime 99.95%", "Ticket backlog down 22%"]
+      },
+      {
+        "heading": "Risks",
+        "paragraphs": ["Vendor concentration remains the top supply-chain risk."]
+      }
+    ],
+    "table": {
+      "title": "Regional Costs",
+      "columns": ["region", "value"],
+      "rows": [
+        {"region": "North", "value": 45000},
+        {"region": "South", "value": 38000},
+        {"region": "East", "value": 51000}
+      ]
+    },
+    "value_key": "value"
+  },
+  "theme": {"primary": "1F4E79"}
+}
+```
+
+### 4. Design (.png)
+
+Bar chart from rows:
+
+```json
+{
+  "engine_type": "design",
+  "title": "Monthly Signups",
+  "data": {
+    "kind": "chart",
+    "rows": [
+      {"category": "Jan", "value": 120},
+      {"category": "Feb", "value": 180},
+      {"category": "Mar", "value": 240},
+      {"category": "Apr", "value": 210}
+    ],
+    "category_key": "category",
+    "value_key": "value"
+  },
+  "theme": {"primary": "#1F4E79", "accent": "#2E9BD6", "background": "#FFFFFF", "text": "#404040", "width": 1200, "height": 675}
+}
+```
+
+Pie chart variant — set `"kind": "pie"` and supply explicit labels/values:
+
+```json
+{
+  "engine_type": "design",
+  "title": "Traffic Sources",
+  "data": {
+    "kind": "pie",
+    "labels": ["Search", "Social", "Email", "Direct"],
+    "values": [48, 27, 15, 10]
+  },
+  "theme": {"primary": "#1F4E79", "accent": "#2E9BD6", "width": 1000, "height": 700}
+}
+```
+
+Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora"` in `data`.
+
+## Deployment notes
+
+- **Docker / Hugging Face Spaces:** `Dockerfile` is Space-ready (port respects `$PORT`, defaults to 7860). Build with `docker build -t aurora . && docker run -p 7860:7860 aurora`.
+- Generated files are written to `generated/` (override with the `AURORA_OUTPUT_DIR` env var).
+- Formula evaluation accepts arithmetic expressions only (numbers, `+ - * / % ** //`, parentheses) via an AST whitelist — no code execution.

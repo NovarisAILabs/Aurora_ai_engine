@@ -1,0 +1,146 @@
+"""Spreadsheet engine: builds real .xlsx files with formulas, charts, and styling."""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Dict, List
+
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, LineChart, PieChart, Reference
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+from core.math_engine import MathEngine
+from core.validator import ValidationError, Validator
+
+THEME_DEFAULT = {"primary": "1F4E79", "accent": "DDEBF7", "font": "Calibri"}
+
+
+class SpreadsheetEngine:
+    extension = ".xlsx"
+
+    def build(self, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None) -> str:
+        started = time.perf_counter()
+        palette = {**THEME_DEFAULT, **(theme or {})}
+        rows: List[Dict[str, Any]] = Validator.check_non_empty("data.rows", data.get("rows"))
+        value_key = data.get("value_key", "value")
+        category_key = data.get("category_key", "category")
+
+        numbers = MathEngine.extract_numbers(rows, value_key)
+        summary = MathEngine.summarize(numbers)
+        if summary["count"] == 0:
+            raise ValidationError("No numeric values found in data.rows for the value key")
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Data"
+        self._style_sheet(ws, title, rows, value_key, category_key, summary, palette)
+
+        if data.get("formulas"):
+            self._add_summary_sheet(wb, data["formulas"], palette)
+
+        chart_spec = data.get("chart")
+        if isinstance(chart_spec, dict) and chart_spec.get("series"):
+            self._add_chart(ws, chart_spec, palette)
+
+        path = Validator.temp_path(self.extension)
+        wb.save(path)
+        size = Validator.verify_file(path, self.extension)
+        _ = (size, started)
+        return path
+
+    def _style_sheet(
+        self,
+        ws: Any,
+        title: str,
+        rows: List[Dict[str, Any]],
+        value_key: str,
+        category_key: str,
+        summary: Dict[str, float],
+        palette: Dict[str, str],
+    ) -> None:
+        primary = palette["primary"].lstrip("#")
+        accent = palette["accent"].lstrip("#")
+
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=2)
+        cell = ws.cell(row=1, column=1, value=title)
+        cell.font = Font(name=palette["font"], size=16, bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor=primary)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[1].height = 30
+
+        headers = [category_key.title(), value_key.title()]
+        for col, header in enumerate(headers, start=1):
+            h = ws.cell(row=2, column=col, value=header)
+            h.font = Font(bold=True, color="FFFFFF")
+            h.fill = PatternFill("solid", fgColor=primary)
+            h.alignment = Alignment(horizontal="center")
+            h.border = Border(bottom=Side(style="thin", color=accent))
+
+        for idx, row in enumerate(rows, start=3):
+            ws.cell(row=idx, column=1, value=row.get(category_key, "Unspecified"))
+            ws.cell(row=idx, column=2, value=row.get(value_key))
+            if idx % 2 == 0:
+                for col in (1, 2):
+                    ws.cell(row=idx, column=col).fill = PatternFill("solid", fgColor=accent)
+
+        last_data_row = 2 + len(rows)
+        total_row = last_data_row + 1
+        total_label = ws.cell(row=total_row, column=1, value="TOTAL")
+        total_label.font = Font(bold=True)
+        total_cell = ws.cell(row=total_row, column=2)
+        total_cell.value = f"=SUM(B3:B{last_data_row})"
+        total_cell.font = Font(bold=True)
+
+        mean_row = total_row + 1
+        mean_label = ws.cell(row=mean_row, column=1, value="AVERAGE")
+        mean_label.font = Font(bold=True)
+        mean_cell = ws.cell(row=mean_row, column=2)
+        mean_cell.value = f"=AVERAGE(B3:B{last_data_row})"
+        mean_cell.font = Font(bold=True)
+
+        ws.column_dimensions["A"].width = 28
+        ws.column_dimensions["B"].width = 16
+
+    def _add_summary_sheet(self, wb: Workbook, formulas: Dict[str, str], palette: Dict[str, str]) -> None:
+        ws = wb.create_sheet("Summary")
+        ws.cell(row=1, column=1, value="Formula Report").font = Font(
+            size=14, bold=True, color=palette["primary"].lstrip("#")
+        )
+        for idx, (name, expression) in enumerate(formulas.items(), start=3):
+            ws.cell(row=idx, column=1, value=name).font = Font(bold=True)
+            try:
+                ws.cell(row=idx, column=2, value=MathEngine.evaluate_formula(str(expression)))
+            except Exception:
+                ws.cell(row=idx, column=2, value="invalid formula")
+        ws.column_dimensions["A"].width = 26
+        ws.column_dimensions["B"].width = 16
+
+    def _add_chart(self, ws: Any, spec: Dict[str, Any], palette: Dict[str, str]) -> None:
+        chart_type = str(spec.get("type", "bar")).lower()
+        series = [float(v) for v in spec.get("series", [])]
+        if not series:
+            return
+        n = len(series)
+
+        anchor_col = 4
+        for idx, value in enumerate(series, start=1):
+            ws.cell(row=idx, column=anchor_col, value=value)
+        labels = [str(l) for l in spec.get("labels", [])] or [f"Item {i}" for i in range(1, n + 1)]
+        for idx, label in enumerate(labels, start=1):
+            ws.cell(row=idx, column=anchor_col + 1, value=label)
+
+        data_ref = Reference(ws, min_col=anchor_col, min_row=1, max_row=n)
+        cats_ref = Reference(ws, min_col=anchor_col + 1, min_row=1, max_row=n)
+
+        if chart_type == "line":
+            chart: Any = LineChart()
+        elif chart_type == "pie":
+            chart = PieChart()
+        else:
+            chart = BarChart()
+        chart.title = spec.get("title", "Chart")
+        chart.add_data(data_ref, titles_from_data=False)
+        if chart_type != "line":
+            chart.set_categories(cats_ref)
+        ws.add_chart(chart, "E1")

@@ -1,0 +1,94 @@
+"""Presentation engine: builds .pptx slides with titles, bullets, and speaker notes."""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Dict, List
+
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.util import Inches, Pt
+
+from core.math_engine import MathEngine
+from core.validator import ValidationError, Validator
+
+THEME_DEFAULT = {"primary": "1F4E79", "accent": "2E9BD6", "font": "Calibri"}
+
+
+class PresentationEngine:
+    extension = ".pptx"
+
+    def build(self, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None) -> str:
+        palette = {**THEME_DEFAULT, **(theme or {})}
+        slides: List[Dict[str, Any]] = Validator.check_non_empty("data.slides", data.get("slides"))
+
+        rows = data.get("stats_rows") or []
+        stats = MathEngine.summarize(MathEngine.extract_numbers(rows, data.get("value_key", "value")))
+
+        prs = Presentation()
+        self._title_slide(prs, title, str(data.get("subtitle", "")), palette)
+
+        for idx, slide_spec in enumerate(slides, start=1):
+            if not isinstance(slide_spec, dict):
+                raise ValidationError(f"Slide {idx} is not a valid object")
+            self._content_slide(prs, slide_spec, palette)
+
+        if stats["count"] > 0:
+            self._stats_slide(prs, stats, palette)
+
+        path = Validator.temp_path(self.extension)
+        prs.save(path)
+        Validator.verify_file(path, self.extension)
+        return path
+
+    def _title_slide(self, prs: Presentation, title: str, subtitle: str, palette: Dict[str, str]) -> None:
+        slide = prs.slides.add_slide(prs.slide_layouts[0])
+        slide.shapes.title.text = title
+        slide.shapes.title.text_frame.paragraphs[0].font.color.rgb = RGBColor.from_string(
+            palette["primary"].lstrip("#")
+        )
+        if subtitle:
+            slide.placeholders[1].text = subtitle
+
+    def _content_slide(self, prs: Presentation, spec: Dict[str, Any], palette: Dict[str, str]) -> None:
+        slide = prs.slides.add_slide(prs.slide_layouts[1])
+        heading = str(spec.get("title", ""))
+        if not heading:
+            raise ValidationError("Every slide requires a title")
+        slide.shapes.title.text = heading
+        slide.shapes.title.text_frame.paragraphs[0].font.color.rgb = RGBColor.from_string(
+            palette["primary"].lstrip("#")
+        )
+
+        body = slide.placeholders[1].text_frame
+        body.clear()
+        bullets: List[str] = [str(b) for b in spec.get("bullets", [])]
+        Validator.check_non_empty(f"bullets for slide '{heading}'", bullets)
+        for idx, bullet in enumerate(bullets):
+            paragraph = body.paragraphs[0] if idx == 0 else body.add_paragraph()
+            paragraph.text = bullet
+            paragraph.font.size = Pt(18)
+            paragraph.font.color.rgb = RGBColor.from_string("404040")
+
+        notes = str(spec.get("notes", ""))
+        if notes:
+            slide.notes_slide.notes_text_frame.text = notes
+
+    def _stats_slide(self, prs: Presentation, stats: Dict[str, float], palette: Dict[str, str]) -> None:
+        slide = prs.slides.add_slide(prs.slide_layouts[1])
+        slide.shapes.title.text = "Key Numbers"
+        body = slide.placeholders[1].text_frame
+        body.clear()
+        lines = [
+            f"Count: {stats['count']}",
+            f"Total: {stats['sum']}",
+            f"Average: {stats['mean']}",
+            f"Min / Max: {stats['min']} / {stats['max']}",
+            f"Std Dev: {stats['std_dev']}",
+        ]
+        for idx, line in enumerate(lines):
+            paragraph = body.paragraphs[0] if idx == 0 else body.add_paragraph()
+            paragraph.text = line
+            paragraph.font.size = Pt(20)
+            paragraph.font.color.rgb = RGBColor.from_string(palette["primary"].lstrip("#"))
+        slide.notes_slide.notes_text_frame.text = "Aggregated by the AURORA math engine."
