@@ -3,24 +3,21 @@
 from __future__ import annotations
 
 import os
-import sys
 import time
-import types
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict
 
 # Automatically resolve core.* and engines.* whether in subfolders or at root
-_ROOT = str(Path(__file__).resolve().parent)
+_ROOT = Path(__file__).resolve().parent
 import core, engines
-core.__path__.append(_ROOT)
-engines.__path__.append(_ROOT)
-
+core.__path__.append(str(_ROOT))
+engines.__path__.append(str(_ROOT))
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from core.validator import ValidationError
 from engines.design import DesignEngine
@@ -67,6 +64,14 @@ MIME_TYPES = {
     ".png": "image/png",
     ".mp4": "video/mp4",
 }
+
+
+@app.get("/", response_class=HTMLResponse)
+def home() -> HTMLResponse:
+    html_file = _ROOT / "index.html"
+    if html_file.exists():
+        return HTMLResponse(html_file.read_text(encoding="utf-8"))
+    return HTMLResponse("<h1>AURORA Creation Engine</h1><p>Visit <a href='/docs'>/docs</a></p>")
 
 
 @app.get("/health")
