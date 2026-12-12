@@ -29,19 +29,19 @@ class ImageEngine:
             img_bytes = self._render_local_fallback(title, prompt, width, height)
 
         temp_path.write_bytes(img_bytes)
-        if not temp_path.exists() or temp_path.stat().st_size < 1024:
+        if not temp_path.exists() or temp_path.stat().st_size < 500:
             raise ValidationError("Generated image file is empty or too small.")
         return temp_path
 
     def _fetch_pollinations(self, prompt: str, width: int, height: int, seed: int) -> bytes | None:
         encoded = urllib.parse.quote(prompt)
         host = "image." + "pollinations.ai"
-        url = f"https://{host}/prompt/{encoded}?width={width}&height={height}&seed={seed}&nologo=true&model=flux"
+        url = f"https://{host}/prompt/{encoded}?width={width}&height={height}&seed={seed}&nologo=true"
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         try:
-            resp = requests.get(url, headers=headers, timeout=45)
+            resp = requests.get(url, headers=headers, timeout=35)
             ctype = resp.headers.get("Content-Type", "")
-            if resp.status_code == 200 and "image" in ctype and len(resp.content) > 2048:
+            if resp.status_code == 200 and "image" in ctype and len(resp.content) > 1024:
                 return resp.content
         except Exception:
             pass
@@ -55,8 +55,8 @@ class ImageEngine:
         url = f"https://{host}/hf-inference/models/black-forest-labs/FLUX.1-schnell"
         headers = {"Authorization": f"Bearer {hf_token}"}
         try:
-            resp = requests.post(url, headers=headers, json={"inputs": prompt}, timeout=60)
-            if resp.status_code == 200 and len(resp.content) > 2048:
+            resp = requests.post(url, headers=headers, json={"inputs": prompt}, timeout=45)
+            if resp.status_code == 200 and len(resp.content) > 1024:
                 return resp.content
         except Exception:
             pass
