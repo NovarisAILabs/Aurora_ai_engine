@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 import edge_tts
 from moviepy.editor import AudioFileClip, ImageClip, concatenate_videoclips
-from core.validator import validate_file
+from core.validator import ValidationError
 from engines.image import ImageEngine
 
 class VideoEngine:
@@ -61,7 +61,8 @@ class VideoEngine:
                 c.close()
             final_video.close()
 
-            validate_file(out_path, min_bytes=5000)
+            if not out_path.exists() or out_path.stat().st_size < 5000:
+                raise ValidationError("Generated MP4 video is empty or corrupted.")
             return out_path
         finally:
             for asset in temp_assets:
@@ -71,4 +72,3 @@ class VideoEngine:
     async def _synthesize_voice(self, text: str, voice: str, output_path: str) -> None:
         communicate = edge_tts.Communicate(text, voice)
         await communicate.save(output_path)
-              
