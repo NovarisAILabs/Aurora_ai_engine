@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-EngineType = Literal["spreadsheet", "presentation", "document", "design"]
+EngineType = Literal["spreadsheet", "presentation", "document", "design", "image", "video"]
 
 
 class ChartSpec(BaseModel):
