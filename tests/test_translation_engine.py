@@ -107,7 +107,6 @@ def test_low_confidence_local_detection_uses_google_provider(monkeypatch):
     monkeypatch.delenv("LIBRETRANSLATE_URL", raising=False)
     monkeypatch.delenv("DEEPL_API_KEY", raising=False)
     monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
-    monkeypatch.setattr(engine, "detect_language", engine.detect_language)
     import langdetect
     monkeypatch.setattr(langdetect, "detect_langs", lambda text: [type("Guess", (), {"lang": "en", "prob": 0.42})()])
     class Response:
