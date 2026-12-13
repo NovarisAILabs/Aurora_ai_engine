@@ -11,7 +11,7 @@ from pptx.util import Inches, Pt
 
 from core.math_engine import MathEngine
 from core.validator import ValidationError, Validator
-from core.media_assets import build_image_asset, image_caption, image_spec_for
+from core.media_assets import build_image_asset, image_caption, image_spec_for, normalize_image_specs
 
 THEME_DEFAULT = {"primary": "1F4E79", "accent": "2E9BD6", "font": "Calibri"}
 
@@ -79,28 +79,33 @@ class PresentationEngine:
             paragraph.font.size = Pt(18)
             paragraph.font.color.rgb = RGBColor.from_string("404040")
 
-        visual_spec = image_spec_for(spec)
-        if visual_spec:
-            visual_path = build_image_asset(visual_spec, heading, 1280, 720, allow_paid_inference=allow_paid_inference)
-            try:
-                body.left = Inches(0.7)
-                body.top = Inches(1.55)
-                body.width = Inches(5.7)
-                body.height = Inches(5.2)
-                slide.shapes.add_picture(
-                    str(visual_path), Inches(6.8), Inches(1.55),
-                    width=Inches(5.8), height=Inches(3.35)
-                )
-                caption = image_caption(visual_spec)
-                if caption:
-                    textbox = slide.shapes.add_textbox(Inches(6.85), Inches(5.05), Inches(5.6), Inches(0.55))
-                    textbox.text_frame.text = caption
-                    for paragraph in textbox.text_frame.paragraphs:
-                        paragraph.font.size = Pt(10)
-                source = getattr(visual_path, "name", "")
-                _ = source
-            finally:
-                visual_path.unlink(missing_ok=True)
+        visual_specs = normalize_image_specs(spec.get("images") or image_spec_for(spec))
+        if visual_specs:
+            if len(visual_specs) > 4:
+                raise ValidationError("A presentation slide supports at most four images.")
+            body.left = Inches(0.7)
+            body.top = Inches(1.55)
+            body.width = Inches(5.7)
+            body.height = Inches(5.2)
+            positions = {
+                1: [(6.85, 1.65, 5.75, 3.65)],
+                2: [(6.85, 1.65, 2.8, 3.2), (9.8, 1.65, 2.8, 3.2)],
+                3: [(6.85, 1.65, 5.75, 2.15), (6.85, 3.95, 2.8, 1.8), (9.8, 3.95, 2.8, 1.8)],
+                4: [(6.85, 1.65, 2.8, 1.8), (9.8, 1.65, 2.8, 1.8), (6.85, 3.6, 2.8, 1.8), (9.8, 3.6, 2.8, 1.8)],
+            }[len(visual_specs)]
+            for image_index, (visual_spec, position) in enumerate(zip(visual_specs, positions), start=1):
+                visual_path = build_image_asset(visual_spec, heading + "_" + str(image_index), 1280, 720, allow_paid_inference=allow_paid_inference)
+                try:
+                    x, y, width, height = position
+                    slide.shapes.add_picture(str(visual_path), Inches(x), Inches(y), width=Inches(width), height=Inches(height))
+                    caption = image_caption(visual_spec)
+                    if caption:
+                        textbox = slide.shapes.add_textbox(Inches(x), Inches(y + height + 0.04), Inches(width), Inches(0.35))
+                        textbox.text_frame.text = caption
+                        for paragraph in textbox.text_frame.paragraphs:
+                            paragraph.font.size = Pt(9)
+                finally:
+                    visual_path.unlink(missing_ok=True)
 
         notes = str(spec.get("notes", ""))
         if notes:
