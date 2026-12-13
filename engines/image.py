@@ -25,6 +25,7 @@ import requests
 from PIL import Image, ImageDraw, ImageFont
 
 from core.validator import ValidationError
+from core.fal_inference import generate_media
 
 log = logging.getLogger("aurora.image")
 
@@ -44,6 +45,7 @@ class ImageEngine:
         self._pipeline_model = None
         self._pipeline_lock = threading.Lock()
         self._providers: Dict[str, Callable[..., Optional[bytes]]] = {
+            "fal": self._fetch_fal,
             "pollinations_v2": self._fetch_pollinations_v2,
             "huggingface": self._fetch_hf_inference,
             "diffusers": self._fetch_local_diffusers,
@@ -108,7 +110,7 @@ class ImageEngine:
             return 1024
 
     def _provider_order(self) -> List[str]:
-        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "diffusers,pollinations")
+        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "fal,diffusers,pollinations")
         order = [p.strip().lower() for p in configured.split(",") if p.strip().lower() in self._providers]
         return order or ["pollinations", "huggingface"]
 
@@ -148,7 +150,28 @@ class ImageEngine:
         return None
 
     # ------------------------------------------------------------------ providers
+
+    def _fetch_fal(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
+        """Optional queued GPU inference through fal; requires FAL_API_KEY and may be billable."""
+        if not (os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")):
+            return None
+        model = os.getenv("AURORA_FAL_IMAGE_MODEL", "fal-ai/flux/schnell")
+        ratio = width / max(height, 1)
+        if 0.9 <= ratio <= 1.1:
+            image_size = "square_hd"
+        elif ratio > 1:
+            image_size = "landscape_16_9" if ratio >= 1.45 else "landscape_4_3"
+        else:
+            image_size = "portrait_16_9" if ratio <= 0.7 else "portrait_4_3"
+        timeout = int(os.getenv("AURORA_FAL_IMAGE_TIMEOUT", "240"))
+        return generate_media(
+            model, {"prompt": prompt, "image_size": image_size, "seed": seed,
+                    "num_images": 1, "enable_safety_checker": True},
+            "image", timeout_seconds=timeout,
+        )
+
     def _fetch_pollinations_v2(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
+
         """Current Pollinations API adapter; requires a key and may incur usage charges."""
         token = os.getenv("POLLINATIONS_API_KEY")
         if not token:
