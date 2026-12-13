@@ -1,5 +1,6 @@
 """Tests for reusable media references and truthful inspection output."""
 import time
+from pathlib import Path
 
 import pytest
 from PIL import Image
