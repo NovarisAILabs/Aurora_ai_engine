@@ -48,3 +48,50 @@ def test_media_upload_rejects_unsupported_and_oversized_files():
         media.store_media(b"not media", "notes.txt")
     with pytest.raises(ValidationError, match="20 MB"):
         media.store_media(b"x" * (media.MAX_UPLOAD_BYTES + 1), "oversized.png")
+
+
+
+def test_media_cleanup_removes_expired_and_orphaned_files(tmp_path, monkeypatch):
+    from io import BytesIO
+    monkeypatch.setattr(media, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(media, "MEDIA_TTL_SECONDS", 60)
+    buffer = BytesIO()
+    Image.new("RGB", (32, 32), "navy").save(buffer, format="PNG")
+    expired = media.store_media(buffer.getvalue(), "expired.png")
+    active = media.store_media(buffer.getvalue(), "active.png")
+
+    expired_metadata = tmp_path / f"{expired['media_ref']}.json"
+    expired_record = __import__("json").loads(expired_metadata.read_text())
+    expired_record["created_at"] = int(time.time()) - 120
+    expired_metadata.write_text(__import__("json").dumps(expired_record))
+    orphan = tmp_path / "orphan.png"
+    orphan.write_bytes(b"orphan")
+    old = int(time.time()) - 120
+    import os
+    os.utime(orphan, (old, old))
+
+    result = media.cleanup_expired_media_refs()
+    assert result["records_removed"] >= 2
+    assert not expired_metadata.exists()
+    assert not Path(expired["path"]).exists()
+    assert not orphan.exists()
+    assert media.resolve_media_ref(active["media_ref"])[0]["filename"] == "active.png"
+
+
+def test_media_reference_capacity_is_bounded(tmp_path, monkeypatch):
+    from io import BytesIO
+    monkeypatch.setattr(media, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(media, "MAX_MEDIA_REFERENCES", 1)
+    buffer = BytesIO()
+    Image.new("RGB", (16, 16), "white").save(buffer, format="PNG")
+    media.store_media(buffer.getvalue(), "one.png")
+    with pytest.raises(ValidationError, match="capacity reached"):
+        media.store_media(buffer.getvalue(), "two.png")
+
+
+def test_media_reference_rejects_uppercase_and_path_like_ids(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "MEDIA_DIR", tmp_path)
+    with pytest.raises(ValidationError, match="Invalid media reference"):
+        media.resolve_media_ref("../" + "a" * 29)
+    with pytest.raises(ValidationError, match="Invalid media reference"):
+        media.resolve_media_ref("A" * 32)
