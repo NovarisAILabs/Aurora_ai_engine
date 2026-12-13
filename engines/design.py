@@ -66,11 +66,11 @@ class DesignEngine:
         else:
             raise ValidationError(f"Unknown design kind: {kind}")
 
-        footer = (
+        footer = str(data.get("caption") or (
             f"n={summary['count']}  sum={summary['sum']}  mean={summary['mean']}"
             if summary["count"] > 0
             else "AURORA Creation Engine"
-        )
+        ))[:160]
         self._draw_footer(draw, footer, width, height, palette)
 
         path = Validator.temp_path(self.extension)
@@ -129,7 +129,7 @@ class DesignEngine:
         draw.text((width // 2, 70), title, font=font, fill=palette["primary"], anchor="mm")
 
     def _draw_footer(self, draw: ImageDraw.ImageDraw, text: str, width: int, height: int, palette: Dict[str, Any]) -> None:
-        font = self._font(20)
+        font = self._font(16 if len(text) > 70 else 20)
         draw.text((width // 2, height - 36), text, font=font, fill=palette["text"], anchor="mm")
 
     def _draw_chart(
