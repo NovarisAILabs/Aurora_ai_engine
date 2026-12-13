@@ -4,7 +4,11 @@ Configuration (all optional, via environment variables):
 
     AURORA_OUTPUT_DIR         where files are staged before download (falls back to the
                               system temp dir if not writable)
-    AURORA_API_KEY            if set, both creation endpoints require header ``X-API-Key``
+    AURORA_API_KEY            optional single shared key accepted in header ``X-API-Key``
+    AURORA_TENANT_API_KEYS_JSON tenant_id -> SHA-256(API-key) JSON map for independent clients
+    AURORA_JOB_WORKERS         local async worker threads (default 2)
+    AURORA_JOB_RETENTION_HOURS generated job artifacts retained for 24 hours by default
+    AURORA_STATE_DIR           persistent path for the SQLite job database
     AURORA_RATE_LIMIT         requests per minute per client IP (default 20, 0 = off)
     AURORA_CORS_ORIGINS       comma separated origins (default "*")
     AURORA_RETENTION_MINUTES  stale staged files are purged at startup (default 60)
@@ -118,11 +122,14 @@ def _load_tenant_key_hashes() -> dict[str, str]:
         if not isinstance(parsed, dict):
             raise ValueError("must be a JSON object")
         values = {}
+        if not parsed:
+            raise ValueError("must contain at least one tenant key")
         for tenant_id, digest in parsed.items():
             key = str(tenant_id).strip()[:80]
             value = str(digest).strip().lower()
-            if key and len(value) == 64 and all(ch in "0123456789abcdef" for ch in value):
-                values[key] = value
+            if not key or len(value) != 64 or not all(ch in "0123456789abcdef" for ch in value):
+                raise ValueError("every tenant must map to a 64-character SHA-256 hex digest")
+            values[key] = value
         return values
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise RuntimeError("AURORA_TENANT_API_KEYS_JSON must map tenant IDs to SHA-256 key hashes.") from exc
