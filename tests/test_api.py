@@ -223,3 +223,7 @@ def test_math_summary_and_safe_formula_endpoints():
     assert formula.json()["value"] == 5.0
     unsafe = client.post("/api/v1/math/evaluate", json={"expression": "__import__('os').system('echo bad')"})
     assert unsafe.status_code == 422
+
+
+def test_release_version_is_current():
+    assert client.get("/health").json()["version"] == "1.6.0"
