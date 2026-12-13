@@ -26,5 +26,5 @@ jobs:
           python-version: "3.12"
       - name: Run non-paid live generation checks
         env:
-          AURORA_BASE_URL: ${{ inputs.base_url }}
+          AURORA_BASE_URL: ${{ inputs.base_url || 'https://aurora-ai-engine.onrender.com' }}
         run: python scripts/live_smoke.py --base-url "$AURORA_BASE_URL" --timeout 900
