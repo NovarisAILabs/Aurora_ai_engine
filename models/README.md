@@ -66,7 +66,7 @@ The request flag defaults to false. This approval is propagated to embedded imag
 
 AURORA can use Hugging Face's unified Inference Providers client for both image and video generation. The router can select a compatible upstream provider automatically and fail over between providers serving the selected model.
 
-- Credential: `HF_TOKEN`, a fine-grained token with the **Make calls to Inference Providers** permission.
+- Credential: `HF_TOKEN2` is preferred for routed image/video generation and should be a fine-grained token with the **Make calls to Inference Providers** permission. If it is absent, AURORA falls back to `HF_TOKEN` for backwards compatibility. Keep an existing read-only `HF_TOKEN` unchanged if other Hub operations depend on it.
 - Python client: `huggingface_hub` (included in the lightweight requirements).
 - Image provider: `huggingface_providers` in `AURORA_IMAGE_PROVIDERS`; default model `black-forest-labs/FLUX.1-schnell`.
 - Video provider: `huggingface_providers` in `AURORA_VIDEO_PROVIDERS`; default model `Wan-AI/Wan2.2-TI2V-5B`.
