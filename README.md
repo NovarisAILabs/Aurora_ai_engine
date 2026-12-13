@@ -16,6 +16,10 @@ engines/design.py        Pillow -> .png (bar/line/pie charts, banners)
 engines/image.py         Provider-backed AI image generation (fails honestly when providers are unavailable)
 engines/video.py         narrated multi-scene .mp4 (images + edge-tts + moviepy)
 engines/code_app.py      safe source validation + project ZIP packaging (no code execution)
+core/engine_registry.py central specialist-engine catalogue and concurrency gates
+core/jobs.py             SQLite job persistence, tenant ownership, retention and cancellation
+core/provider_registry.py non-secret provider configuration and engine coverage
+core/research_engine.py multi-provider source discovery and deduplication
 core/runtime.py          safe output dir, slugs, rate limiter
 ```
 
@@ -39,6 +43,13 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | GET | `/health` | Liveness status + loaded engines |
 | GET | `/readyz` | Strict readiness gate; returns HTTP 503 if any required engine failed to load |
 | GET | `/api/v1/capabilities` | Live status catalogue for all 15 capability families |
+| GET | `/api/v1/providers` | Non-secret provider configuration and engine coverage |
+| POST | `/api/v1/jobs` | Queue an asynchronous artifact or workflow |
+| GET | `/api/v1/jobs/{job_id}` | Read tenant-scoped job status |
+| GET | `/api/v1/jobs/{job_id}/download` | Download a completed job artifact |
+| DELETE | `/api/v1/jobs/{job_id}` | Cancel a queued job |
+| GET | `/api/v1/usage` | Read tenant usage totals |
+| POST | `/api/v1/research/search` | Search configured research providers with source provenance |
 | GET | `/api/v1/providers` | Non-secret provider configuration and engine coverage |
 | POST | `/api/v1/jobs` | Queue an asynchronous artifact or multi-engine workflow |
 | GET | `/api/v1/jobs/{job_id}` | Read tenant-scoped job status |
