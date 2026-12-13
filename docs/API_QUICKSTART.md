@@ -162,3 +162,17 @@ Configure `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, `LIBRETRANSLATE_URL` (and
 - `POST /api/v1/support/answer`: retrieve relevant passages from caller-supplied knowledge.
 - `POST /api/v1/business/metrics`: calculate KPI changes from caller-supplied data.
 - `POST /api/v1/agents/plan`: validate an allowlisted, approval-aware internal workflow plan; does not execute arbitrary actions.
+
+
+## Platform readiness and offline evaluations
+
+- GET /api/v1/platform/readiness reports the actual queue topology, artifact storage limitations, agent/MCP/integration status and offline evaluation availability. It will not report multi-host readiness merely because database or bucket environment variables are present; the corresponding adapters must exist.
+- POST /api/v1/evaluations/run accepts an optional JSON checks array. With an empty object it runs the registered offline contract suite. These checks do not invoke paid providers or claim model-quality benchmarks.
+
+Example:
+
+    POST /api/v1/evaluations/run
+    Content-Type: application/json
+    {}
+
+A passing response means the deterministic math, MCP JSON-RPC and capability-catalogue contracts passed in that process. It does not prove external MCP client compatibility, OAuth connector access, or multi-host deployment.

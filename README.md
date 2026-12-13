@@ -44,6 +44,8 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | GET | `/health` | Liveness status + loaded engines |
 | GET | `/readyz` | Strict readiness gate; returns HTTP 503 if any required engine failed to load |
 | GET | `/api/v1/capabilities` | Live status catalogue for all 16 capability families |
+| GET | `/api/v1/platform/readiness` | Proven platform readiness and multi-host blockers |
+| POST | `/api/v1/evaluations/run` | Run deterministic offline acceptance checks |
 | GET | `/api/v1/engines` | Live status and contract for the seven specialist engines |
 | GET | `/api/v1/providers` | Non-secret provider configuration and engine coverage |
 | POST | `/api/v1/jobs` | Queue an asynchronous artifact or workflow |
@@ -457,3 +459,8 @@ The asynchronous creation queue supports a separate worker process. The API and 
 For a split API/worker deployment, set AURORA_JOB_DISPATCH_MODE=external on the API service and run python worker.py in a worker process with the same state/output directories and provider configuration. For the existing single-service deployment, leave the default inline mode unchanged. Configure AURORA_JOB_WORKERS for inline execution or AURORA_JOB_WORKER_CONCURRENCY for the worker process, and AURORA_JOB_WORKER_LEASE_SECONDS (minimum 30 seconds, default 180).
 
 Workers claim queued jobs atomically, renew time-limited leases while running, and commit results only while holding the matching lease token. A crashed worker's expired job is marked failed and emits the normal transactional webhook event. It is not automatically re-run: provider calls may have incurred costs before a crash, so automatic retries could duplicate paid work. Submit a new job after reviewing the failure. /health and /readyz expose dispatch mode and non-sensitive queue counts.
+
+
+## Platform readiness and evaluations
+
+See [Platform Expansion 2.2](docs/PLATFORM_EXPANSION_2_2.md) for the seven workstreams, verified capabilities, deployment limitations and the offline acceptance suite.
