@@ -19,6 +19,8 @@ import requests
 
 import edge_tts
 from moviepy.editor import AudioFileClip, ImageClip, concatenate_videoclips
+from moviepy.video.fx.all import fadein, fadeout
+from PIL import Image, ImageDraw, ImageFont
 
 from core.validator import ValidationError
 from core.fal_inference import generate_media
@@ -107,15 +109,32 @@ class VideoEngine:
                     {"width": 1280, "height": 720},
                 )
                 temp_assets.append(img_path)
+                overlay_text = str(scene.get("overlay_text") or scene.get("caption") or scene.get("title") or "").strip()
+                if overlay_text:
+                    overlay_path = self._make_scene_overlay(img_path, overlay_text[:180])
+                    temp_assets.append(overlay_path)
+                    img_path = overlay_path
 
                 audio_clip = self._narrate(narration, voice, temp_assets)
                 if audio_clip is not None:
                     audio_clips.append(audio_clip)
-                    duration = max(audio_clip.duration + 0.4, 2.5)
+                    default_duration = max(audio_clip.duration + 0.4, 2.5)
                 else:
-                    duration = max(len(narration.split()) / 2.5, 2.5)
+                    default_duration = max(len(narration.split()) / 2.5, 2.5)
+                try:
+                    duration = float(scene.get("duration", default_duration))
+                except (TypeError, ValueError):
+                    duration = default_duration
+                duration = max(2.0, min(30.0, duration))
 
                 img_clip = ImageClip(str(img_path)).set_duration(duration)
+                transition = str(data.get("transition", "fade")).lower()
+                if transition not in {"fade", "none"}:
+                    transition = "fade"
+                if transition == "fade":
+                    fade_seconds = min(0.45, duration / 4)
+                    img_clip = fadein(img_clip, fade_seconds)
+                    img_clip = fadeout(img_clip, fade_seconds)
                 if audio_clip is not None:
                     img_clip = img_clip.set_audio(audio_clip)
                 clips.append(img_clip)
@@ -161,6 +180,46 @@ class VideoEngine:
                 audio_tmp_path.unlink(missing_ok=True)
             if not success and out_path is not None:
                 out_path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _make_scene_overlay(source: Path, text: str) -> Path:
+        """Render a readable lower-third caption without external font services."""
+        handle = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
+        output_path = Path(handle.name)
+        handle.close()
+        try:
+            with Image.open(source).convert("RGBA") as image:
+                width, height = image.size
+                overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+                draw = ImageDraw.Draw(overlay)
+                font = ImageFont.load_default()
+                max_width = max(120, width - 100)
+                lines = []
+                current = ""
+                for word in text.split():
+                    candidate = (current + " " + word).strip()
+                    if current and draw.textbbox((0, 0), candidate, font=font)[2] > max_width:
+                        lines.append(current)
+                        current = word
+                    else:
+                        current = candidate
+                if current:
+                    lines.append(current)
+                lines = lines[:3]
+                box_height = min(height // 2, 28 + len(lines) * 28)
+                top = height - box_height
+                draw.rectangle((0, top, width, height), fill=(8, 14, 28, 190))
+                y = top + 12
+                for line in lines:
+                    draw.text((36, y), line, font=font, fill=(255, 255, 255, 255))
+                    y += 28
+                Image.alpha_composite(image, overlay).convert("RGB").save(output_path, format="PNG")
+            return output_path
+        except Exception:
+            output_path.unlink(missing_ok=True)
+            raise
+
+    def _build_wan_diffusers_video(self, title: str, data: dict) -> Path:
 
     def _build_wan_diffusers_video(self, title: str, data: dict) -> Path:
         """Run the open Wan2.1 1.3B model locally; requires CUDA and optional ML packages."""
