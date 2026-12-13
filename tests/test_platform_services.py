@@ -127,3 +127,45 @@ def test_async_request_schema_enforces_single_and_workflow_shapes():
         AsyncCreationRequest(engine_type="code", mode="smart", prompt=" ")
     with pytest.raises(Exception):
         AsyncCreationRequest(job_type="workflow", tasks=[])
+
+
+def test_research_search_merges_duplicate_sources_across_providers(monkeypatch):
+    from core import research_engine
+
+    class FakeResponse:
+        def __init__(self, body):
+            self.body = body
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self.body
+
+    monkeypatch.setenv("TAVILY_API_KEY", "test-tavily")
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "test-brave")
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
+
+    def fake_post(url, json, timeout):
+        assert "api.tavily.com" in url
+        return FakeResponse({"results": [{
+            "title": "Primary source", "url": "https://example.org/report?from=tavily",
+            "content": "Longer provider summary.", "score": 0.9, "published_date": "2026-12-01"
+        }]})
+
+    def fake_get(url, headers, params, timeout):
+        assert "brave" in url
+        return FakeResponse({"web": {"results": [{
+            "title": "Primary source", "url": "https://example.org/report?from=brave",
+            "description": "Short summary.", "age": "recent"
+        }, {
+            "title": "Second source", "url": "https://other.example/article",
+            "description": "Another result."
+        }]}})
+
+    monkeypatch.setattr(research_engine.requests, "post", fake_post)
+    monkeypatch.setattr(research_engine.requests, "get", fake_get)
+    result = research_engine.search("AURORA platform architecture", max_results=5)
+    assert result["source_count"] == 2
+    primary = next(item for item in result["sources"] if "example.org/report" in item["url"])
+    assert primary["providers"] == ["brave", "tavily"]
+    assert primary["snippet"] == "Longer provider summary."
+    assert result["providers_succeeded"] == ["brave", "tavily"]
