@@ -22,7 +22,8 @@ def test_router_builds_valid_fallback_for_every_supported_engine():
 
 def test_chart_fallback_discloses_illustrative_data():
     blueprint = route_creation("design", "Create a monthly user chart")
-    assert "Illustrative" in blueprint["data_notice"]
+    assert "zero values" in blueprint["data_notice"]
+    assert "not actual analytics" in blueprint["data_notice"]
     assert len(blueprint["data"]["rows"]) >= 3
 
 
