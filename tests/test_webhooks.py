@@ -136,7 +136,6 @@ def test_job_failure_and_restart_emit_webhook_events_in_same_store(tmp_path):
 def test_tenant_can_list_and_retry_only_own_dead_webhook_deliveries(tmp_path):
     store = WebhookStore(tmp_path / "hooks.sqlite3", {"hooks.example.com"})
     store.create_subscription("tenant:a", "https://hooks.example.com/events")
-    store.create_subscription("tenant:b", "https://hooks.example.com/events")
     store.enqueue(store.owner_digest("tenant:a"), "job-4:job.failed", "job.failed", {"job_id": "job-4"})
     item = store.claim_due()
     store.mark_failed(item["delivery_id"], store.MAX_ATTEMPTS, "permanent failure", 500)
