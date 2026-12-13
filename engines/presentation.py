@@ -34,7 +34,7 @@ class PresentationEngine:
         for idx, slide_spec in enumerate(slides, start=1):
             if not isinstance(slide_spec, dict):
                 raise ValidationError(f"Slide {idx} is not a valid object")
-            self._content_slide(prs, slide_spec, palette)
+            self._content_slide(prs, slide_spec, palette, allow_paid_inference=allow_paid_inference)
 
         if stats["count"] > 0:
             self._stats_slide(prs, stats, palette)
@@ -53,7 +53,10 @@ class PresentationEngine:
         if subtitle:
             slide.placeholders[1].text = subtitle
 
-    def _content_slide(self, prs: Presentation, spec: Dict[str, Any], palette: Dict[str, str]) -> None:
+    def _content_slide(
+        self, prs: Presentation, spec: Dict[str, Any], palette: Dict[str, str],
+        allow_paid_inference: bool = False,
+    ) -> None:
         slide = prs.slides.add_slide(prs.slide_layouts[1])
         heading = str(spec.get("title", ""))
         if not heading:
