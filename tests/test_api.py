@@ -387,3 +387,70 @@ def test_research_pack_returns_no_sources_error(monkeypatch):
     response = client.post("/api/v1/research/pack", json={"query": "No results"})
     assert response.status_code == 404
     assert "no usable sources" in response.json()["detail"].lower()
+
+
+def test_translation_endpoint_auto_detects_and_returns_provider(monkeypatch):
+    monkeypatch.setattr(main, "translate_text", lambda text, target, source: {
+        "translated_text": "Bonjour", "source_language": "en", "target_language": target,
+        "source_language_detection": {"language": "en", "confidence": 0.99, "method": "langdetect"},
+        "provider": "google", "fallback_providers_tried": []
+    })
+    response = client.post("/api/v1/translate", json={
+        "text": "Hello there", "target_language": "fr", "source_language": "auto"
+    })
+    assert response.status_code == 200
+    assert response.json()["translated_text"] == "Bonjour"
+    assert response.json()["provider"] == "google"
+
+
+def test_translation_provider_unavailable_is_explicit(monkeypatch):
+    from core.translation_engine import TranslationUnavailable
+    monkeypatch.setattr(main, "translate_text", lambda *args: (_ for _ in ()).throw(TranslationUnavailable("No provider")))
+    response = client.post("/api/v1/translate", json={"text": "Hello there", "target_language": "fr"})
+    assert response.status_code == 503
+
+
+def test_translation_language_catalogue_is_provider_derived(monkeypatch):
+    monkeypatch.setattr(main, "translation_languages", lambda: {
+        "languages": [{"code": "en", "name": "English", "providers": ["google"]}],
+        "provider_errors": {}, "coverage_note": "Provider dependent"
+    })
+    response = client.get("/api/v1/translate/languages")
+    assert response.status_code == 200
+    assert response.json()["languages"][0]["code"] == "en"
+
+
+def test_capability_catalogue_includes_translation_and_new_services():
+    response = client.get("/api/v1/capabilities")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["capability_count"] == 16
+    ids = {item["id"] for item in body["capabilities"]}
+    assert {"translation", "audio", "education", "communication", "agents", "business"} <= ids
+
+
+def test_business_and_education_api_routes():
+    business = client.post("/api/v1/business/metrics", json={
+        "metrics": [{"name": "monthly users", "current": 150, "previous": 100}]
+    })
+    assert business.status_code == 200
+    assert business.json()["metrics"][0]["percentage_change"] == 50
+    lesson = client.post("/api/v1/education/lesson", json={"topic": "Algebra", "level": "beginner"})
+    assert lesson.status_code == 200
+    assert len(lesson.json()["lesson_outline"]) == 5
+
+
+def test_support_route_abstains_when_no_supplied_knowledge_matches():
+    response = client.post("/api/v1/support/answer", json={
+        "question": "How do I repair a spacecraft?",
+        "knowledge": [{"title": "Returns", "content": "Unopened items can be returned within 30 days."}]
+    })
+    assert response.status_code == 200
+    assert response.json()["grounded"] is False
+
+
+def test_agent_route_does_not_execute_arbitrary_actions():
+    response = client.post("/api/v1/agents/plan", json={
+        "goal": "Prepare a report", "actions": ["execute_shell"]
+    })
+    assert response.status_code == 422
