@@ -156,7 +156,7 @@ Configure `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, `LIBRETRANSLATE_URL` (and
 
 ## Additional service endpoints
 
-- `POST /api/v1/audio/speech`: standalone MP3 speech generation.
+- `POST /api/v1/audio/speech`: standalone MP3 speech generation. The Python and Node SDKs expose `synthesize_speech` / `synthesizeSpeech`.
 - `POST /api/v1/audio/transcribe`: transcribe an uploaded audio media reference; requires explicit request and server approval.
 - `POST /api/v1/education/lesson` and `/api/v1/education/quiz`: lesson scaffolds and source-grounded practice prompts.
 - `POST /api/v1/support/answer`: retrieve relevant passages from caller-supplied knowledge.
