@@ -165,3 +165,19 @@ def test_multi_artifact_workflow_rejects_more_than_six_tasks():
         ],
     })
     assert response.status_code == 422
+
+
+
+def test_local_image_to_video_rejects_when_renderer_is_busy(monkeypatch):
+    class BusySlot:
+        def acquire(self, timeout=None):
+            return False
+
+    monkeypatch.setattr(main, "MEDIA_VIDEO_SLOT", BusySlot())
+    response = client.post(
+        "/api/v1/media/image-to-video",
+        data={"media_ref": "a" * 32, "prompt": "A slow camera pan"},
+    )
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "10"
+    assert "renderer is busy" in response.json()["detail"]
