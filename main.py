@@ -51,6 +51,15 @@ from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
 from core.math_api import MathFormulaRequest, MathSummaryRequest, evaluate_expression, summarize_values
+from core.translation_engine import (
+    TranslationProviderError, TranslationUnavailable, configured_translation_providers,
+    detect_language, list_languages as translation_languages, translate_batch, translate_text,
+)
+from core.learning_engine import build_lesson, build_quiz
+from core.support_engine import answer_from_knowledge
+from core.business_engine import analyze_metrics
+from core.agent_runtime import plan_agent_task
+from core.audio_engine import synthesize_speech
 from core.media_intelligence import inspect_media, resolve_media_ref, store_media
 from core.observability import RUNTIME_METRICS
 from core.runtime import (
@@ -62,7 +71,12 @@ from core.runtime import (
     safe_unlink,
 )
 from core.validator import ValidationError, Validator
-from schemas import AsyncCreationRequest, CreationRequest, EngineType, ResearchPackRequest, ResearchSearchRequest, WorkflowCreationRequest
+from schemas import (
+    AgentPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
+    EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
+    ResearchSearchRequest, SpeechRequest, SupportAnswerRequest, TranslationBatchRequest,
+    TranslationRequest, WorkflowCreationRequest,
+)
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -549,6 +563,135 @@ def math_evaluate(payload: MathFormulaRequest, _: str = Depends(guard)) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/v1/translate/detect")
+def translate_detect(payload: LanguageDetectionRequest, _: str = Depends(guard)) -> dict:
+    """Identify the likely language of supplied text using local detection."""
+    try:
+        return detect_language(payload.text)
+    except TranslationUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/translate/languages")
+def translate_languages(_: str = Depends(guard)) -> dict:
+    """Return the union of language catalogues from configured translation providers."""
+    try:
+        return translation_languages()
+    except TranslationUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TranslationProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/translate")
+def translate(payload: TranslationRequest, _: str = Depends(guard)) -> dict:
+    """Translate text with auto-detection and configured-provider fallback."""
+    try:
+        return translate_text(payload.text, payload.target_language, payload.source_language)
+    except TranslationUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TranslationProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/translate/batch")
+def translate_many(payload: TranslationBatchRequest, _: str = Depends(guard)) -> dict:
+    """Translate up to 50 text segments while preserving their order."""
+    try:
+        return translate_batch(payload.texts, payload.target_language, payload.source_language)
+    except TranslationUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TranslationProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/audio/speech")
+def audio_speech(payload: SpeechRequest, _: str = Depends(guard)) -> FileResponse:
+    """Create a standalone MP3 speech file using the speech provider."""
+    try:
+        path = synthesize_speech(payload.text, payload.voice, payload.rate)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Speech synthesis is temporarily unavailable.") from exc
+    return FileResponse(
+        path, media_type="audio/mpeg", filename=f"{make_slug(payload.text[:48]) or 'aurora-speech'}.mp3",
+        background=BackgroundTask(safe_unlink, path),
+        headers={"X-Aurora-Engine": "audio", "X-Aurora-Provider": "edge-tts"},
+    )
+
+
+@app.post("/api/v1/audio/transcribe")
+def audio_transcribe(
+    media_ref: str = Form(...),
+    allow_paid_inference: bool = Form(False),
+    _: str = Depends(guard),
+) -> dict:
+    """Transcribe a previously uploaded audio reference with explicit hosted-inference approval."""
+    if not allow_paid_inference or os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=403, detail="Audio transcription requires explicit request and server approval.")
+    try:
+        result = inspect_media(media_ref, allow_paid_inference=True)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result.get("kind") != "audio":
+        raise HTTPException(status_code=422, detail="The supplied media reference is not an audio file.")
+    if not result.get("transcript"):
+        raise HTTPException(status_code=503, detail="The configured speech recognition provider did not return a transcript.")
+    return {"media_ref": media_ref, "transcript": result["transcript"], "analysis_level": result.get("analysis_level"), "provider": "huggingface-asr"}
+
+
+@app.post("/api/v1/education/lesson")
+def education_lesson(payload: LessonRequest, _: str = Depends(guard)) -> dict:
+    """Build a structured lesson scaffold from a topic and optional supplied source."""
+    try:
+        return build_lesson(payload.topic, payload.level, payload.objectives, payload.source_material)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/education/quiz")
+def education_quiz(payload: QuizRequest, _: str = Depends(guard)) -> dict:
+    """Create source-grounded practice prompts without fabricating a factual answer key."""
+    try:
+        return build_quiz(payload.topic, payload.source_material, payload.question_count)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/support/answer")
+def support_answer(payload: SupportAnswerRequest, _: str = Depends(guard)) -> dict:
+    """Retrieve relevant passages from a caller-supplied support knowledge base."""
+    try:
+        return answer_from_knowledge(payload.question, payload.knowledge, payload.max_sources)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/business/metrics")
+def business_metrics(payload: BusinessMetricsRequest, _: str = Depends(guard)) -> dict:
+    """Calculate KPI changes from caller-supplied business figures only."""
+    try:
+        return analyze_metrics(payload.metrics)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/agents/plan")
+def agents_plan(payload: AgentPlanRequest, _: str = Depends(guard)) -> dict:
+    """Create a bounded internal task plan; does not execute external side effects."""
+    try:
+        return plan_agent_task(payload.goal, payload.actions)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/ops/metrics")
 def runtime_metrics() -> dict:
     """Aggregate, privacy-preserving process telemetry for production monitoring."""
@@ -603,6 +746,8 @@ def health() -> dict:
         "paid_inference_requires_request_approval": True,
         "planner_groq": bool(os.getenv("GROQ_API_KEY")),
         "planner_gemini": bool(os.getenv("GEMINI_API_KEY")),
+        "translation_providers": configured_translation_providers(),
+        "translation_auto_detection": True,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
