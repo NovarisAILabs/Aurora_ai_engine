@@ -48,8 +48,6 @@ from core.ai_planner import plan_blueprint
 from core.capabilities import capability_snapshot
 from core.evaluation import run_evaluations
 from core.platform_readiness import platform_readiness
-from core.evaluation import run_evaluations
-from core.platform_readiness import platform_readiness
 from core.mcp_server import TOOLS as MCP_TOOLS, handle_message as handle_mcp_message
 from core.jobs import JobStore
 from core.agent_approvals import AgentApprovalStore
@@ -211,11 +209,6 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=EXPOSED_HEADERS,
 )
-
-
-class EvaluationRunRequest(BaseModel):
-    """Select a bounded subset of registered offline acceptance checks."""
-    checks: list[str] = Field(default_factory=list, max_length=10)
 
 
 class SmartRequest(BaseModel):
@@ -971,25 +964,6 @@ def retry_webhook_delivery(delivery_id: str, owner: str = Depends(guard)) -> dic
         raise HTTPException(status_code=404, detail="Retryable webhook delivery not found.")
     return {"delivery_id": delivery_id, "state": "queued"}
 
-
-@app.get("/api/v1/platform/readiness")
-def platform_status(_: str = Depends(guard)) -> dict:
-    """Report actual topology support and blockers without inferring adapters from env vars."""
-    snapshot = capability_snapshot(
-        set(ENGINES),
-        research_configured=bool(configured_research_providers()),
-        translation_configured=bool(configured_translation_providers()),
-    )
-    return platform_readiness(JOB_DISPATCH_MODE, JOB_STORE.queue_snapshot(), snapshot["capability_count"])
-
-
-@app.post("/api/v1/evaluations/run")
-def run_platform_evaluations(payload: EvaluationRunRequest, _: str = Depends(guard)) -> dict:
-    """Run bounded offline acceptance checks; no provider calls or paid inference."""
-    try:
-        return run_evaluations(payload.checks or None)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/ops/metrics")
