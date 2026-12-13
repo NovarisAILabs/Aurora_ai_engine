@@ -126,5 +126,50 @@ def inspect_media(ref: str, allow_paid_inference: bool = False) -> dict[str, Any
                 except json.JSONDecodeError:
                     result["probe"] = None
         result["analysis_level"] = "technical-metadata"
-        result["content_understanding"] = "A media metadata probe is available; semantic transcription or scene understanding requires an enabled model."
+        result["content_understanding"] = "Technical metadata only unless an approved speech/vision model is enabled."
+        if allow_paid_inference and os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() in {"1", "true", "yes"}:
+            token = os.getenv("HF_TOKEN2") or os.getenv("HF_TOKEN")
+            if token:
+                try:
+                    from huggingface_hub import InferenceClient
+                    client = InferenceClient(
+                        provider=os.getenv("AURORA_HF_VISION_PROVIDER", "auto"),
+                        api_key=token,
+                        timeout=120,
+                    )
+                    if record["kind"] == "audio":
+                        transcript = client.automatic_speech_recognition(
+                            path.read_bytes(),
+                            model=os.getenv("AURORA_HF_ASR_MODEL", "openai/whisper-large-v3-turbo"),
+                        )
+                        result["transcript"] = str(
+                            transcript.get("text", "") if isinstance(transcript, dict) else getattr(transcript, "text", transcript)
+                        )[:12000]
+                        result["analysis_level"] = "speech-model"
+                    elif record["kind"] == "video":
+                        ffmpeg = shutil.which("ffmpeg")
+                        duration = 0.0
+                        try:
+                            duration = float(result.get("probe", {}).get("format", {}).get("duration", 0))
+                        except (TypeError, ValueError):
+                            pass
+                        if ffmpeg:
+                            frame_descriptions = []
+                            for index in range(3):
+                                timestamp = max(0.0, duration * (index + 1) / 4) if duration else float(index * 2)
+                                frame = subprocess.run(
+                                    [ffmpeg, "-v", "error", "-ss", str(timestamp), "-i", str(path),
+                                     "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+                                    capture_output=True, timeout=20, check=False,
+                                )
+                                if frame.returncode == 0 and frame.stdout:
+                                    with Image.open(io.BytesIO(frame.stdout)) as image:
+                                        caption = client.image_to_text(
+                                            image, model=os.getenv("AURORA_HF_VISION_MODEL", "Salesforce/blip-image-captioning-large")
+                                        )
+                                    frame_descriptions.append({"timestamp_seconds": round(timestamp, 2), "description": str(caption)[:800]})
+                            result["key_frames"] = frame_descriptions
+                            result["analysis_level"] = "video-vision-model" if frame_descriptions else "technical-metadata"
+                except Exception as exc:
+                    result["semantic_analysis_unavailable"] = type(exc).__name__
     return result
