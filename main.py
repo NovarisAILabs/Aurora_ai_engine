@@ -684,6 +684,7 @@ def submit_creation_job(payload: AsyncCreationRequest, owner: str = Depends(guar
     try:
         JOB_EXECUTOR.submit(_execute_async_job, job_id)
     except RuntimeError as exc:
+        JOB_STORE.fail_queued(job_id, "The creation worker pool is unavailable.")
         raise HTTPException(status_code=503, detail="The creation worker pool is unavailable.") from exc
     return {
         "job_id": job_id,
@@ -707,6 +708,17 @@ def get_creation_job(job_id: str, owner: str = Depends(guard)) -> dict:
     return result
 
 
+@app.delete("/api/v1/jobs/{job_id}", status_code=202)
+def cancel_creation_job(job_id: str, owner: str = Depends(guard)) -> dict:
+    """Cancel a job that has not begun execution."""
+    if JOB_STORE.cancel(owner, job_id):
+        return {"job_id": job_id, "state": "cancelled"}
+    existing = JOB_STORE.get(owner, job_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Creation job not found.")
+    raise HTTPException(status_code=409, detail=f"Only queued jobs can be cancelled; current state is {existing['state']}.")
+
+
 @app.get("/api/v1/jobs/{job_id}/download")
 def download_creation_job(job_id: str, owner: str = Depends(guard)) -> FileResponse:
     """Download a completed artifact owned by the requesting tenant."""
@@ -725,6 +737,7 @@ def download_creation_job(job_id: str, owner: str = Depends(guard)) -> FileRespo
         headers={
             "X-Aurora-Engine": record["engine_type"],
             "X-Aurora-Artifact-Status": record["artifact_status"] or "generated",
+            "X-Aurora-Provider": record["provider"] or "unknown",
             "X-Aurora-File-Size-Bytes": str(record["size_bytes"] or 0),
             "X-Request-ID": uuid.uuid4().hex[:12],
         },
