@@ -21,6 +21,10 @@ This map describes the current platform contract. Capability families are not al
 | Business and operations | Available | KPI change analysis from supplied figures, reports, charts and spreadsheets; no CRM/ERP connectors |
 | Translation and language intelligence | Partial | Local plus provider-fallback language identification, provider-backed text/batch translation, and TXT/DOCX/PDF upload translation into DOCX/PDF; language coverage depends on provider/pair |
 
+## 2.2 platform additions
+
+The offline acceptance runner is exposed at `POST /api/v1/evaluations/run`; `GET /api/v1/platform/readiness` reports deployment topology and explicitly identifies multi-host queue and shared-artifact adapters as unavailable until implemented. The offline suite is a deterministic contract check, not a generative-model quality benchmark. The leased worker remains a single-host deployment unless a shared queue and object-storage adapters are added.
+
 ## Shared platform requirements
 
 The shared foundation includes a central engine registry, specialist routing, provider failover, artifact verification, shared API-key and tenant identity handling, per-IP and per-tenant in-process rate limits, SQLite-backed async jobs, bounded multi-engine workflows, media references, research-provider adapters, request IDs, health/readiness checks and privacy-preserving aggregate metrics.
