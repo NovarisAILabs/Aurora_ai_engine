@@ -6,6 +6,8 @@ in a separately isolated environment.
 """
 from __future__ import annotations
 
+import ast
+import json
 import os
 import re
 import tempfile
@@ -36,6 +38,21 @@ class CodeAppEngine:
             raise ValidationError("Generated project may not write into sensitive metadata folders.")
         return str(path)
 
+    @staticmethod
+    def _validate_source(path: str, content: str) -> None:
+        suffix = PurePosixPath(path).suffix.lower()
+        try:
+            if suffix == ".py":
+                ast.parse(content, filename=path)
+            elif suffix == ".json":
+                parsed = json.loads(content)
+                if PurePosixPath(path).name == "package.json" and not isinstance(parsed, dict):
+                    raise ValidationError("package.json must contain a JSON object.")
+        except SyntaxError as exc:
+            raise ValidationError(f"Python syntax error in {path} at line {exc.lineno or 1}.") from exc
+        except json.JSONDecodeError as exc:
+            raise ValidationError(f"Invalid JSON in {path} at line {exc.lineno}.") from exc
+
     def build(self, title: str, data: dict, theme: dict | None = None) -> Path:
         files = data.get("files")
         if not isinstance(files, list) or not files:
@@ -52,6 +69,7 @@ class CodeAppEngine:
             content = item.get("content")
             if not isinstance(content, str):
                 raise ValidationError(f"File content must be text: {path}")
+            self._validate_source(path, content)
             encoded = content.encode("utf-8")
             if len(encoded) > self.MAX_FILE_BYTES:
                 raise ValidationError(f"Project file is too large: {path}")
