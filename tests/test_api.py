@@ -47,19 +47,11 @@ def test_ui_is_served():
 
 def test_unknown_engine_is_rejected():
     res = client.post("/api/v1/create", json={"engine_type": "nope", "title": "x"})
-    assert res.status_code == 422  # rejected by the request schema
+    assert res.status_code == 422
 
 
 def test_spreadsheet_roundtrip_returns_valid_xlsx():
-    res = client.post(
-        "/api/v1/create",
-        json={
-            "engine_type": "spreadsheet",
-            "title": "Smoke test",
-            "data": {"rows": [{"category": "A", "value": 1}, {"category": "B", "value": 2}],
-                     "category_key": "category", "value_key": "value"},
-        },
-    )
+    res = client.post("/api/v1/create", json={"engine_type": "spreadsheet", "title": "Smoke test", "data": {"rows": [{"category": "A", "value": 1}, {"category": "B", "value": 2}], "category_key": "category", "value_key": "value"}})
     assert res.status_code == 200, res.text
     assert res.content[:4] == b"PK\x03\x04"
     assert res.headers["x-aurora-engine"] == "spreadsheet"
@@ -78,7 +70,6 @@ def test_image_roundtrip_is_png_and_reports_provider(monkeypatch):
 def test_engine_errors_are_json_not_plain_text(monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("kaboom")
-
     monkeypatch.setattr(main.ENGINES["document"], "build", broken)
     res = client.post("/api/v1/create", json={"engine_type": "document", "title": "x"})
     assert res.status_code == 500
@@ -95,78 +86,40 @@ def test_api_key_is_enforced(monkeypatch):
 
 
 def test_code_app_roundtrip_returns_project_zip():
-    res = client.post("/api/v1/create", json={
-        "engine_type": "code",
-        "title": "Starter App",
-        "data": {"files": [
-            {"path": "index.html", "content": "<h1>Hello AURORA</h1>"},
-            {"path": "assets/app.css", "content": "body { margin: 0; }"},
-        ]},
-    })
+    res = client.post("/api/v1/create", json={"engine_type": "code", "title": "Starter App", "data": {"files": [{"path": "index.html", "content": "<h1>Hello AURORA</h1>"}, {"path": "assets/app.css", "content": "body { margin: 0; }"}]}})
     assert res.status_code == 200, res.text
     assert res.content[:4] == b"PK\x03\x04"
     assert res.headers["content-type"].startswith("application/zip")
 
 
 def test_smart_create_uses_ai_planner(monkeypatch):
-    monkeypatch.setattr(main, "plan_blueprint", lambda engine, prompt: {
-        "title": "Planner Banner",
-        "data": {"kind": "banner", "message": "Planned by AURORA"},
-    })
-    res = client.post("/api/v1/smart-create", json={
-        "engine_type": "design",
-        "prompt": "Create a welcome banner",
-    })
+    monkeypatch.setattr(main, "plan_blueprint", lambda engine, prompt: {"title": "Planner Banner", "data": {"kind": "banner", "message": "Planned by AURORA"}})
+    res = client.post("/api/v1/smart-create", json={"engine_type": "design", "prompt": "Create a welcome banner"})
     assert res.status_code == 200, res.text
     assert res.content[:4] == b"\x89PNG"
 
 
-
 def test_smart_create_video_uses_direct_prompt_when_planner_unavailable(monkeypatch):
     from fastapi.responses import JSONResponse
-
     monkeypatch.setattr(main, "plan_blueprint", lambda engine, prompt: None)
-    monkeypatch.setattr(
-        main,
-        "_render_artifact",
-        lambda engine, title, data, theme, allow_paid_inference=False: JSONResponse({
-            "engine": engine, "title": title, "prompt": data.get("prompt")
-        }),
-    )
-    res = client.post("/api/v1/smart-create", json={
-        "engine_type": "video",
-        "prompt": "A cinematic sunrise over the ocean",
-    })
+    monkeypatch.setattr(main, "_render_artifact", lambda engine, title, data, theme, allow_paid_inference=False: JSONResponse({"engine": engine, "title": title, "prompt": data.get("prompt")}))
+    res = client.post("/api/v1/smart-create", json={"engine_type": "video", "prompt": "A cinematic sunrise over the ocean"})
     assert res.status_code == 200
-    assert res.json() == {
-        "engine": "video",
-        "title": "A cinematic sunrise over the ocean",
-        "prompt": "A cinematic sunrise over the ocean",
-    }
-
+    assert res.json() == {"engine": "video", "title": "A cinematic sunrise over the ocean", "prompt": "A cinematic sunrise over the ocean"}
 
 
 def test_multi_artifact_workflow_returns_bundle_and_manifest(tmp_path, monkeypatch):
     import json
     import zipfile
     from fastapi.responses import FileResponse
-
     generated = []
-
     def fake_render(engine_type, title, data, theme, allow_paid_inference=False):
         path = tmp_path / f"{title.replace(' ', '_')}.png"
         path.write_bytes(bytes([137, 80, 78, 71, 13, 10, 26, 10]) + b"x" * 600)
         generated.append(path)
         return FileResponse(path=str(path), filename=path.name)
-
     monkeypatch.setattr(main, "_render_artifact", fake_render)
-    response = client.post("/api/v1/workflow-create", json={
-        "title": "AURORA test bundle",
-        "tasks": [
-            {"engine_type": "design", "title": "Welcome banner", "data": {"kind": "banner", "message": "Hello"}},
-            {"engine_type": "image", "title": "Hero visual", "data": {"prompt": "Geometric landscape"}},
-        ],
-    })
+    response = client.post("/api/v1/workflow-create", json={"title": "AURORA test bundle", "tasks": [{"engine_type": "design", "title": "Welcome banner", "data": {"kind": "banner", "message": "Hello"}}, {"engine_type": "image", "title": "Hero visual", "data": {"prompt": "Geometric landscape"}}]})
     assert response.status_code == 200, response.text
     assert response.headers["x-aurora-engine"] == "workflow"
     assert response.headers["x-aurora-artifact-count"] == "2"
@@ -180,27 +133,16 @@ def test_multi_artifact_workflow_returns_bundle_and_manifest(tmp_path, monkeypat
 
 
 def test_multi_artifact_workflow_rejects_more_than_six_tasks():
-    response = client.post("/api/v1/workflow-create", json={
-        "title": "Too many tasks",
-        "tasks": [
-            {"engine_type": "design", "title": f"Task {index}", "data": {"kind": "banner"}}
-            for index in range(7)
-        ],
-    })
+    response = client.post("/api/v1/workflow-create", json={"title": "Too many tasks", "tasks": [{"engine_type": "design", "title": f"Task {index}", "data": {"kind": "banner"}} for index in range(7)]})
     assert response.status_code == 422
-
 
 
 def test_local_image_to_video_rejects_when_renderer_is_busy(monkeypatch):
     class BusySlot:
         def acquire(self, timeout=None):
             return False
-
     monkeypatch.setattr(main, "MEDIA_VIDEO_SLOT", BusySlot())
-    response = client.post(
-        "/api/v1/media/image-to-video",
-        data={"media_ref": "a" * 32, "prompt": "A slow camera pan"},
-    )
+    response = client.post("/api/v1/media/image-to-video", data={"media_ref": "a" * 32, "prompt": "A slow camera pan"})
     assert response.status_code == 503
     assert response.headers["retry-after"] == "10"
     assert "renderer is busy" in response.json()["detail"]
@@ -212,3 +154,16 @@ def test_health_disables_workflow_when_required_engine_is_missing(monkeypatch):
     assert body["status"] == "degraded"
     assert body["workflow_create"] is False
     assert body["missing_engines"] == ["video"]
+
+
+def test_runtime_metrics_endpoint_exposes_bounded_aggregate_data():
+    response = client.get("/ops/metrics")
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body["total_requests"], int)
+    assert isinstance(body["total_server_errors"], int)
+    assert body["in_flight"] >= 1
+    assert isinstance(body["routes"], dict)
+    assert all(route.startswith("/") or route == "_other" for route in body["routes"])
+    assert all(isinstance(item["requests"], int) for item in body["routes"].values())
+    assert "query" not in response.text.lower()
