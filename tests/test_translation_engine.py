@@ -138,3 +138,19 @@ def test_provider_detection_fallback_when_local_detector_missing(monkeypatch):
     result = engine.detect_language("Ndewo, kedu ka i mere taa?")
     assert result["language"] == "ig"
     assert result["method"] == "libretranslate-detect"
+
+
+def test_explicit_detection_prefers_configured_provider_over_local_guess(monkeypatch):
+    monkeypatch.setenv("GOOGLE_TRANSLATE_API_KEY", "test-key")
+    monkeypatch.delenv("LIBRETRANSLATE_URL", raising=False)
+    monkeypatch.delenv("DEEPL_API_KEY", raising=False)
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
+    import langdetect
+    monkeypatch.setattr(langdetect, "detect_langs", lambda text: [type("Guess", (), {"lang": "en", "prob": 0.99})()])
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {"data": {"detections": [[{"language": "yo", "confidence": 0.98}]]}}
+    monkeypatch.setattr(engine.requests, "post", lambda *args, **kwargs: Response())
+    result = engine.detect_language("E kaaro, bawo ni gbogbo yin se wa loni?", prefer_provider=True)
+    assert result["language"] == "yo"
+    assert result["method"] == "google-translation-detect"
