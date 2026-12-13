@@ -40,12 +40,13 @@ from typing import Any, Dict
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from core.ai_planner import plan_blueprint
 from core.capabilities import capability_snapshot
+from core.mcp_server import TOOLS as MCP_TOOLS, handle_message as handle_mcp_message
 from core.jobs import JobStore
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
@@ -85,7 +86,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "1.7.2"
+VERSION = "1.8.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -401,6 +402,37 @@ def engine_catalogue(_: str = Depends(guard)) -> dict:
 def providers(_: str = Depends(guard)) -> dict:
     """Return configured provider names and engine coverage without exposing secrets."""
     return provider_snapshot()
+
+
+@app.get("/.well-known/mcp.json")
+def mcp_manifest() -> dict:
+    """Public discovery metadata; actual tool calls still require API authentication."""
+    return {
+        "name": "AURORA Creation Engine",
+        "version": VERSION,
+        "transport": "streamable-http-jsonrpc",
+        "endpoint": "/mcp",
+        "protocol_versions": ["2025-03-26", "2024-11-05"],
+        "authentication": "X-API-Key when configured",
+    }
+
+
+@app.post("/mcp")
+async def mcp_endpoint(request: Request, _: str = Depends(guard)):
+    """Stateless MCP-compatible JSON-RPC endpoint for bounded AURORA tools."""
+    try:
+        message = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Request body must be valid JSON.") from exc
+    snapshot = capability_snapshot(
+        set(ENGINES),
+        research_configured=bool(configured_research_providers()),
+        translation_configured=bool(configured_translation_providers()),
+    )
+    response = handle_mcp_message(message, capabilities=snapshot)
+    if response is None:
+        return Response(status_code=202)
+    return JSONResponse(content=response)
 
 
 @app.post("/api/v1/research/search")
