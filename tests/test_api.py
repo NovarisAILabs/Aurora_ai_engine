@@ -339,3 +339,51 @@ def test_research_endpoint_fails_clearly_when_no_search_provider_is_configured(m
     response = client.post("/api/v1/research/search", json={"query": "AURORA engine", "max_results": 5})
     assert response.status_code == 503
     assert "No web research provider is configured" in response.json()["detail"]
+
+
+def test_research_pack_integrates_document_presentation_and_spreadsheet_engines(monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    monkeypatch.setattr(main, "research_search", lambda query, maximum: {
+        "query": query,
+        "generated_at": "2026-12-13T12:00:00+00:00",
+        "providers_succeeded": ["brave", "tavily"],
+        "sources": [
+            {"title": "Primary source", "url": "https://example.org/primary",
+             "snippet": "An overview from the primary source.", "published_at": "2026-12-01",
+             "providers": ["brave", "tavily"]},
+            {"title": "Second source", "url": "https://example.net/second",
+             "snippet": "A separate supporting source.", "published_at": None,
+             "providers": ["tavily"]},
+        ],
+    })
+    response = client.post("/api/v1/research/pack", json={
+        "query": "AURORA creation platform",
+        "max_results": 5,
+        "document_format": "pdf",
+        "include_presentation": True,
+        "include_spreadsheet": True,
+    })
+    assert response.status_code == 200, response.text
+    assert response.headers["x-aurora-engine"] == "workflow"
+    assert response.headers["x-aurora-research-source-count"] == "2"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.testzip() is None
+        manifest = json.loads(archive.read("manifest.json"))
+        assert [item["engine"] for item in manifest["artifacts"]] == [
+            "document", "presentation", "spreadsheet"
+        ]
+        assert any(name.endswith(".pdf") for name in archive.namelist())
+        assert any(name.endswith(".pptx") for name in archive.namelist())
+        assert any(name.endswith(".xlsx") for name in archive.namelist())
+
+
+def test_research_pack_returns_no_sources_error(monkeypatch):
+    monkeypatch.setattr(main, "research_search", lambda query, maximum: {
+        "query": query, "generated_at": "now", "providers_succeeded": ["brave"], "sources": []
+    })
+    response = client.post("/api/v1/research/pack", json={"query": "No results"})
+    assert response.status_code == 404
+    assert "no usable sources" in response.json()["detail"].lower()
