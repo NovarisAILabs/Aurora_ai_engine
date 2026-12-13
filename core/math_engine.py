@@ -35,6 +35,8 @@ class MathEngine:
     def extract_numbers(rows: Iterable[Dict[str, Any]], key: str) -> List[float]:
         values: List[float] = []
         for row in rows:
+            if not isinstance(row, dict):
+                continue
             raw = row.get(key)
             if isinstance(raw, bool) or raw is None:
                 continue
@@ -72,6 +74,8 @@ class MathEngine:
     ) -> Tuple[List[str], List[float]]:
         totals: Dict[str, float] = {}
         for row in rows:
+            if not isinstance(row, dict):
+                continue
             label = str(row.get(key, "Unspecified"))
             raw = row.get(value_key)
             if isinstance(raw, bool) or raw is None:
