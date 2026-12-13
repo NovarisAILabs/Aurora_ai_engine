@@ -37,25 +37,65 @@ def configured_translation_providers() -> list[str]:
     return providers
 
 
+def _detect_google(text: str) -> dict[str, Any]:
+    response = requests.post(
+        "https://translation.googleapis.com/language/translate/v2/detect",
+        params={"key": os.environ["GOOGLE_TRANSLATE_API_KEY"]},
+        json={"q": text[:5000]}, timeout=TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    item = response.json()["data"]["detections"][0][0]
+    return {"language": str(item["language"]).lower(), "confidence": float(item.get("confidence", 0.0)), "method": "google-translation-detect"}
+
+
+def _detect_libre(text: str) -> dict[str, Any]:
+    payload: dict[str, Any] = {"q": text[:5000]}
+    key = os.getenv("LIBRETRANSLATE_API_KEY")
+    if key:
+        payload["api_key"] = key
+    response = requests.post(f"{os.environ['LIBRETRANSLATE_URL'].rstrip('/')}/detect", json=payload, timeout=TIMEOUT_SECONDS)
+    response.raise_for_status()
+    items = response.json()
+    if not items:
+        raise ValueError("LibreTranslate could not identify the language.")
+    item = max(items, key=lambda x: float(x.get("confidence", 0.0)))
+    return {"language": str(item["language"]).lower(), "confidence": float(item.get("confidence", 0.0)), "method": "libretranslate-detect"}
+
+
 def detect_language(text: str) -> dict[str, Any]:
     cleaned = str(text or "").strip()
     if len(cleaned) < 3:
         raise ValueError("Provide at least three characters for language detection.")
+    local_result: dict[str, Any] | None = None
     try:
         from langdetect import DetectorFactory, detect_langs
-        # langdetect uses a random seed internally; pin it so repeated requests
-        # for the same text return stable language probabilities.
         DetectorFactory.seed = 0
         guesses = detect_langs(cleaned[:5000])
-        if not guesses:
-            raise ValueError("Language could not be identified with confidence.")
-        best = guesses[0]
-        return {"language": str(best.lang), "confidence": round(float(best.prob), 4), "method": "langdetect"}
-    except ImportError as exc:
-        raise TranslationUnavailable("Local language detection is not installed. Install the langdetect dependency.") from exc
-    except Exception as exc:
-        raise ValueError("Language could not be identified reliably; provide source_language explicitly.") from exc
-
+        if guesses:
+            best = guesses[0]
+            local_result = {"language": str(best.lang), "confidence": round(float(best.prob), 4), "method": "langdetect"}
+            if local_result["confidence"] >= 0.70:
+                return local_result
+    except ImportError:
+        pass
+    except Exception:
+        pass
+    # Use explicitly configured remote detection when local confidence is weak.
+    providers = configured_translation_providers()
+    detectors = {"google": _detect_google, "libretranslate": _detect_libre}
+    for provider in providers:
+        detector = detectors.get(provider)
+        if detector is None:
+            continue
+        try:
+            return detector(cleaned)
+        except Exception:
+            continue
+    if local_result is not None:
+        return local_result
+    if not providers:
+        raise TranslationUnavailable("Local language detection is unavailable and no translation provider is configured for fallback detection.")
+    raise ValueError("Language could not be identified reliably. Provide source_language explicitly or configure another detection provider.")
 
 def _validate_text(text: str) -> str:
     value = str(text or "").strip()
