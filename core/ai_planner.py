@@ -203,6 +203,11 @@ def plan_blueprint(engine_type: str, user_prompt: str) -> dict | None:
 
     # Keep creation usable during provider outages with an engine-valid,
     # deterministic local blueprint. The provider is disclosed as local-router.
+    # Preserve the richer domain-specific school starter while the generic
+    # router handles the remaining code requests.
+    if engine_type == "code" and any(word in user_prompt.lower() for word in ("school", "student", "teacher", "attendance", "grade")):
+        return _local_code_blueprint(user_prompt)
+
     fallback = route_creation(engine_type, user_prompt)
     if fallback is not None:
         issue = blueprint_issue(engine_type, fallback.get("data"))
