@@ -2,7 +2,7 @@
 
 Provider order defaults to ``pollinations,huggingface`` and can be changed with the
 ``AURORA_IMAGE_PROVIDERS`` environment variable (for example ``huggingface,pollinations``).
-The Hugging Face provider needs ``HF_TOKEN``; model override: ``HF_IMAGE_MODEL``.
+The unified Hugging Face Inference Providers adapter prefers ``HF_TOKEN2`` and falls back to ``HF_TOKEN``; the legacy Hub inference adapter continues to use ``HF_TOKEN``.
 
 Whatever a provider returns is decoded and re-encoded with Pillow, so the file is
 always a genuine PNG (providers often send JPEG) and corrupt downloads are rejected.
@@ -242,7 +242,9 @@ class ImageEngine:
 
     def _fetch_hf_providers(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
         """Use Hugging Face's unified Inference Providers router (auto-failover)."""
-        token = os.getenv("HF_TOKEN")
+        # Keep the existing read-only Hub token available to legacy Hub operations.
+        # The dedicated inference token takes precedence for routed provider calls.
+        token = os.getenv("HF_TOKEN2") or os.getenv("HF_TOKEN")
         if not token:
             return None
         if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"} or not getattr(self._local, "allow_paid_inference", False):
