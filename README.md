@@ -405,3 +405,27 @@ Batch translation accepts 1-50 segments at `POST /api/v1/translate/batch`; each 
 - Support answers retrieve passages from a caller-supplied knowledge set and refuse to invent an answer when no relevant passage is found.
 - Business KPI analysis uses only caller-supplied values. It does not fetch or fabricate company metrics.
 - Agent planning validates a bounded allowlist of internal actions. It does not execute arbitrary code or external account side effects.
+
+## MCP tool server (1.8.0)
+
+AURORA exposes a stateless, authenticated MCP-compatible JSON-RPC endpoint at `POST /mcp`, with discovery metadata at `GET /.well-known/mcp.json`. It supports `initialize`, `ping`, `tools/list`, and `tools/call` for bounded existing capabilities: capability discovery, provider-backed research, language detection and translation, safe math, lesson/quiz generation, knowledge-grounded support, business metric analysis, and bounded agent planning.
+
+Send `X-API-Key` when API authentication is configured. No arbitrary shell, filesystem, account access, external side effects, or unapproved paid-inference tools are exposed. This stateless JSON-RPC surface is intended for MCP clients using the supported HTTP transport; it does not provide outbound webhooks or a persistent MCP session store.
+
+Example initialization:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"aurora-client","version":"1.0"}}}
+```
+
+Example tool discovery:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+```
+
+Example safe math tool call:
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aurora.math.evaluate","arguments":{"expression":"(12 + 8) / 4"}}}
+```
