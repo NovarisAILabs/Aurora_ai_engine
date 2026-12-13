@@ -4,7 +4,7 @@ Configuration (all optional, via environment variables):
 
     AURORA_OUTPUT_DIR         where files are staged before download (falls back to the
                               system temp dir if not writable)
-    AURORA_API_KEY            if set, POST /api/v1/create requires header ``X-API-Key``
+    AURORA_API_KEY            if set, both creation endpoints require header ``X-API-Key``
     AURORA_RATE_LIMIT         requests per minute per client IP (default 20, 0 = off)
     AURORA_CORS_ORIGINS       comma separated origins (default "*")
     AURORA_RETENTION_MINUTES  stale staged files are purged at startup (default 60)
