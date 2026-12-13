@@ -96,3 +96,27 @@ def test_smart_create_uses_ai_planner(monkeypatch):
     })
     assert res.status_code == 200, res.text
     assert res.content[:4] == b"\x89PNG"
+
+
+
+def test_smart_create_video_uses_direct_prompt_when_planner_unavailable(monkeypatch):
+    from fastapi.responses import JSONResponse
+
+    monkeypatch.setattr(main, "plan_blueprint", lambda engine, prompt: None)
+    monkeypatch.setattr(
+        main,
+        "_render_artifact",
+        lambda engine, title, data, theme: JSONResponse({
+            "engine": engine, "title": title, "prompt": data.get("prompt")
+        }),
+    )
+    res = client.post("/api/v1/smart-create", json={
+        "engine_type": "video",
+        "prompt": "A cinematic sunrise over the ocean",
+    })
+    assert res.status_code == 200
+    assert res.json() == {
+        "engine": "video",
+        "title": "A cinematic sunrise over the ocean",
+        "prompt": "A cinematic sunrise over the ocean",
+    }
