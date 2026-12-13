@@ -142,6 +142,13 @@ class SmartRequest(BaseModel):
 async def request_context(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
     request.state.request_id = request_id
+    content_length = request.headers.get("content-length")
+    if request.method in {"POST", "PUT", "PATCH"} and content_length:
+        try:
+            if int(content_length) > 2_000_000:
+                return JSONResponse(status_code=413, content={"detail": "Request body exceeds the 2 MB limit.", "request_id": request_id})
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header.", "request_id": request_id})
     started = time.perf_counter()
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
@@ -215,6 +222,9 @@ def _render_artifact(
     final_path: Path | None = None
     try:
         temp_path = Path(engine.build(title, data, theme))
+        # Validate at the orchestration boundary as a final defence for every engine.
+        suffix = temp_path.suffix or engine.extension
+        Validator.verify_file(str(temp_path), suffix, min_size_bytes=512)
         # Derive the suffix from the actual artifact, not engine.extension, so a
         # multi-format engine (e.g. DOCX/PDF) never races on shared state.
         suffix = temp_path.suffix or engine.extension
