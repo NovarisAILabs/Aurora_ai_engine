@@ -1,14 +1,14 @@
-"""Document engine: builds formatted .docx reports and tables."""
+"""Document engine: builds formatted .docx reports and tables, plus native PDF export."""
 
 from __future__ import annotations
 
-import time
 from typing import Any, Dict, List
 
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt, RGBColor
+from fpdf import FPDF
 
 from core.math_engine import MathEngine
 from core.validator import ValidationError, Validator
@@ -26,6 +26,16 @@ class DocumentEngine:
         rows = data.get("table", {}).get("rows") if isinstance(data.get("table"), dict) else None
         summary = MathEngine.summarize(MathEngine.extract_numbers(rows or [], data.get("value_key", "value")))
 
+        fmt = str(data.get("format", "docx")).lower()
+        if fmt == "pdf":
+            self.extension = ".pdf"
+            return self._build_pdf(title, data, palette, sections, summary)
+
+        self.extension = ".docx"
+        return self._build_docx(title, data, palette, sections, summary)
+
+    # ------------------------------------------------------------------ DOCX
+    def _build_docx(self, title, data, palette, sections, summary) -> str:
         doc = Document()
         heading = doc.add_heading(title, level=0)
         heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -93,3 +103,87 @@ class DocumentEngine:
             cells = table.add_row().cells
             for idx, column in enumerate(columns):
                 cells[idx].text = str(row.get(column, ""))
+
+    # ------------------------------------------------------------------- PDF
+    def _build_pdf(self, title, data, palette, sections, summary) -> str:
+        pdf = FPDF()
+        pdf.set_auto_page_break(auto=True, margin=15)
+        pdf.add_page()
+        r, g, b = self._hex_to_rgb(palette["primary"])
+
+        pdf.set_text_color(r, g, b)
+        pdf.set_font("helvetica", style="B", size=18)
+        pdf.multi_cell(0, 10, title)
+        pdf.set_text_color(0, 0, 0)
+
+        subtitle = str(data.get("subtitle", "")).strip()
+        if subtitle:
+            pdf.set_font("helvetica", style="I", size=11)
+            pdf.multi_cell(0, 8, subtitle)
+        pdf.ln(4)
+
+        for section in sections:
+            if not isinstance(section, dict) or not section.get("heading"):
+                raise ValidationError("Every section requires a heading")
+            pdf.set_text_color(r, g, b)
+            pdf.set_font("helvetica", style="B", size=13)
+            pdf.multi_cell(0, 8, str(section["heading"]))
+            pdf.set_text_color(0, 0, 0)
+            pdf.set_font("helvetica", size=11)
+            for paragraph in section.get("paragraphs", []):
+                pdf.multi_cell(0, 6, str(paragraph))
+                pdf.ln(1)
+            for bullet in section.get("bullets", []):
+                pdf.multi_cell(0, 6, f"- {bullet}")
+            pdf.ln(3)
+
+        table_spec = data.get("table")
+        if isinstance(table_spec, dict) and table_spec.get("rows"):
+            self._add_pdf_table(pdf, table_spec, r, g, b)
+
+        if summary["count"] > 0:
+            pdf.set_font("helvetica", style="B", size=13)
+            pdf.multi_cell(0, 8, "Statistical Summary")
+            pdf.set_font("helvetica", size=11)
+            pdf.multi_cell(
+                0, 6,
+                f"Across {summary['count']} numeric entries the total is {summary['sum']} "
+                f"with an average of {summary['mean']} (min {summary['min']}, max {summary['max']}, "
+                f"standard deviation {summary['std_dev']}).",
+            )
+
+        path = Validator.temp_path(self.extension)
+        pdf.output(path)
+        Validator.verify_file(path, self.extension)
+        return path
+
+    def _add_pdf_table(self, pdf: FPDF, spec: Dict[str, Any], r: int, g: int, b: int) -> None:
+        columns: List[str] = [str(c) for c in spec.get("columns", [])]
+        rows: List[Dict[str, Any]] = spec.get("rows", [])
+        Validator.check_non_empty("table.rows", rows)
+        if not columns:
+            columns = sorted({key for row in rows for key in row.keys()})
+
+        pdf.set_font("helvetica", style="B", size=12)
+        pdf.multi_cell(0, 8, str(spec.get("title", "Data Table")))
+
+        usable = pdf.w - pdf.l_margin - pdf.r_margin
+        col_w = usable / max(len(columns), 1)
+
+        pdf.set_font("helvetica", style="B", size=10)
+        pdf.set_text_color(r, g, b)
+        for column in columns:
+            pdf.cell(col_w, 8, column[:24], border=1)
+        pdf.ln()
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font("helvetica", size=10)
+        for row in rows:
+            for column in columns:
+                pdf.cell(col_w, 8, str(row.get(column, ""))[:24], border=1)
+            pdf.ln()
+        pdf.ln(3)
+
+    @staticmethod
+    def _hex_to_rgb(hex_str: str) -> tuple[int, int, int]:
+        hex_str = hex_str.lstrip("#")
+        return tuple(int(hex_str[i : i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
