@@ -19,7 +19,7 @@ This map describes the current platform contract. Capability families are not al
 | API and integration | Available | HTTP API, OpenAPI, tenant-key support, provider catalogue and Python/Node SDKs; MCP and outbound webhooks remain future work |
 | Education and learning | Partial | Lesson scaffolds and source-grounded practice prompts; no adaptive tutor or curriculum verification |
 | Business and operations | Available | KPI change analysis from supplied figures, reports, charts and spreadsheets; no CRM/ERP connectors |
-| Translation and language intelligence | Partial | Local language identification, provider-backed text/batch translation and translated DOCX/PDF generation; language coverage depends on provider/pair |
+| Translation and language intelligence | Partial | Local plus provider-fallback language identification, provider-backed text/batch translation, and TXT/DOCX/PDF upload translation into DOCX/PDF; language coverage depends on provider/pair |
 
 ## Shared platform requirements
 
@@ -31,7 +31,7 @@ The next production layers are:
 2. Durable asynchronous jobs with status polling, cancellation and webhooks.
 3. Research adapters with source provenance, licensing checks and citation verification.
 4. Agent/workflow runtime with explicit approval boundaries and resumable execution.
-5. SDKs and integration adapters, including MCP.
+5. Python and Node SDKs are available; MCP and outbound webhook adapters remain future work.
 6. Evaluation datasets and artifact-quality acceptance tests per capability family.
 
 A capability must not move to `available` until its real execution path, authentication, limits, tests, monitoring and failure behavior are implemented.
