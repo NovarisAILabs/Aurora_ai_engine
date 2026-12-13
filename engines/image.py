@@ -40,9 +40,14 @@ class ImageEngine:
 
     def __init__(self) -> None:
         self._local = threading.local()
+        self._pipeline = None
+        self._pipeline_model = None
+        self._pipeline_lock = threading.Lock()
         self._providers: Dict[str, Callable[..., Optional[bytes]]] = {
-            "pollinations": self._fetch_pollinations,
+            "pollinations_v2": self._fetch_pollinations_v2,
             "huggingface": self._fetch_hf_inference,
+            "diffusers": self._fetch_local_diffusers,
+            "pollinations": self._fetch_pollinations,
         }
 
     # ------------------------------------------------------------------ public API
@@ -53,6 +58,13 @@ class ImageEngine:
 
     def build(self, title: str, data: dict, theme: dict | None = None) -> Path:
         prompt = str(data.get("prompt") or title).strip()[: self.MAX_PROMPT_CHARS] or title
+        style = str(data.get("style") or "").strip()[:120]
+        negative = str(data.get("negative_prompt") or "").strip()[:300]
+        if style:
+            prompt = f"{prompt}. Visual direction: {style}."
+        if negative:
+            prompt = f"{prompt}. Avoid: {negative}."
+        prompt = prompt[: self.MAX_PROMPT_CHARS]
         width = self._clamp((theme or {}).get("width", 1024))
         height = self._clamp((theme or {}).get("height", 1024))
         try:
@@ -96,7 +108,7 @@ class ImageEngine:
             return 1024
 
     def _provider_order(self) -> List[str]:
-        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "pollinations,huggingface")
+        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "pollinations_v2,huggingface,diffusers,pollinations")
         order = [p.strip().lower() for p in configured.split(",") if p.strip().lower() in self._providers]
         return order or ["pollinations", "huggingface"]
 
@@ -136,6 +148,56 @@ class ImageEngine:
         return None
 
     # ------------------------------------------------------------------ providers
+    def _fetch_pollinations_v2(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
+        """Current Pollinations API adapter; requires a key and may incur usage charges."""
+        token = os.getenv("POLLINATIONS_API_KEY")
+        if not token:
+            return None
+        model = os.getenv("AURORA_POLLINATIONS_IMAGE_MODEL", "black-forest-labs/flux.1-schnell")
+        url = f"https://gen.pollinations.ai/image/{urllib.parse.quote(prompt, safe='')}"
+        params = {
+            "model": model,
+            "width": width,
+            "height": height,
+            "seed": seed,
+            "quality": os.getenv("AURORA_IMAGE_QUALITY", "high"),
+        }
+        resp = self._request_with_retry(
+            "GET", url, headers={"Authorization": f"Bearer {token}", "Accept": "image/*"},
+            params=params, timeout=120,
+        )
+        if resp is not None and "image" in resp.headers.get("Content-Type", "").lower() and len(resp.content) > 1024:
+            return resp.content
+        return None
+
+    def _fetch_local_diffusers(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
+        """Optional local open-weight backend. Install torch/diffusers and provide a model id."""
+        model = os.getenv("AURORA_LOCAL_IMAGE_MODEL", "").strip()
+        if not model:
+            return None
+        try:
+            import torch
+            from diffusers import AutoPipelineForText2Image, FluxPipeline
+            with self._pipeline_lock:
+                if self._pipeline is None or self._pipeline_model != model:
+                    dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+                    pipeline_class = FluxPipeline if "flux" in model.lower() else AutoPipelineForText2Image
+                    self._pipeline = pipeline_class.from_pretrained(model, torch_dtype=dtype)
+                    if torch.cuda.is_available():
+                        self._pipeline.enable_model_cpu_offload()
+                    else:
+                        self._pipeline.to("cpu")
+                    self._pipeline_model = model
+                generator = torch.Generator(device="cuda" if torch.cuda.is_available() else "cpu").manual_seed(seed)
+                result = self._pipeline(prompt=prompt, width=width, height=height, generator=generator, num_inference_steps=4 if "schnell" in model.lower() else 25)
+                image = result.images[0]
+            buf = io.BytesIO()
+            image.convert("RGB").save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
+        except Exception as exc:  # optional dependency/model/hardware failures must allow provider fallback
+            log.warning("Local Diffusers image backend unavailable (%s)", type(exc).__name__)
+            return None
+
     def _fetch_pollinations(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
         encoded = urllib.parse.quote(prompt)
         url = f"https://image.pollinations.ai/prompt/{encoded}"
