@@ -74,6 +74,7 @@ class ImageEngine:
         except (TypeError, ValueError):
             seed = 42
 
+        self._local.allow_paid_inference = bool(data.get("allow_paid_inference", False))
         raw: Optional[bytes] = None
         provider = None
         for name in self._provider_order():
@@ -110,7 +111,7 @@ class ImageEngine:
             return 1024
 
     def _provider_order(self) -> List[str]:
-        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "fal,diffusers,pollinations")
+        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "fal,diffusers,pollinations_v2,huggingface,pollinations")
         order = [p.strip().lower() for p in configured.split(",") if p.strip().lower() in self._providers]
         return order or ["pollinations", "huggingface"]
 
@@ -154,6 +155,10 @@ class ImageEngine:
     def _fetch_fal(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
         """Optional queued GPU inference through fal; requires FAL_API_KEY and may be billable."""
         if not (os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")):
+            return None
+        if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"}:
+            return None
+        if not getattr(self._local, "allow_paid_inference", False):
             return None
         model = os.getenv("AURORA_FAL_IMAGE_MODEL", "fal-ai/flux-1/schnell")
         ratio = width / max(height, 1)
