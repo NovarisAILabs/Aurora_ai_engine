@@ -1200,7 +1200,6 @@ def _execute_async_job(job_id: str) -> None:
     except Exception as exc:  # do not leak request data or secrets into job status
         log.exception("Async creation job failed [%s]", job_id)
         JOB_STORE.fail(job_id, f"Creation failed ({type(exc).__name__}).")
-        _emit_job_webhook(job_id, "job.failed")
     finally:
         if artifact is not None and not completed:
             safe_unlink(artifact)
