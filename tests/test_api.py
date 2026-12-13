@@ -212,3 +212,15 @@ def test_health_disables_workflow_when_required_engine_is_missing(monkeypatch):
     assert body["status"] == "degraded"
     assert body["workflow_create"] is False
     assert body["missing_engines"] == ["video"]
+
+
+
+def test_runtime_metrics_endpoint_exposes_bounded_aggregate_data():
+    response = client.get("/ops/metrics")
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body["total_requests"], int)
+    assert isinstance(body["total_server_errors"], int)
+    assert body["in_flight"] == 0
+    assert "/ops/metrics" in body["routes"]
+    assert "query" not in response.text.lower()
