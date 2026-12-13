@@ -26,6 +26,7 @@ import os
 import shutil
 import zipfile
 import threading
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
