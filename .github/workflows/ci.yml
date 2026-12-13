@@ -1,6 +1,7 @@
 name: AURORA CI
 
 on:
+  workflow_dispatch:
   push:
     branches: ["main", "upgrade/**"]
   pull_request:
