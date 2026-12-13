@@ -76,6 +76,16 @@ export class AuroraClient {
       text, target_language: targetLanguage, source_language: sourceLanguage
     }});
   }
+  translateDocument(text, targetLanguage, sourceLanguage = "auto", options = {}) {
+    return this.request("/api/v1/translate/document", { method: "POST", body: {
+      text, target_language: targetLanguage, source_language: sourceLanguage, ...options
+    }, binary: true });
+  }
+  translateBatch(texts, targetLanguage, sourceLanguage = "auto") {
+    return this.request("/api/v1/translate/batch", { method: "POST", body: {
+      texts, target_language: targetLanguage, source_language: sourceLanguage
+    }});
+  }
   detectLanguage(text) {
     return this.request("/api/v1/translate/detect", { method: "POST", body: { text } });
   }
