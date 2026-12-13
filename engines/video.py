@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import tempfile
+import urllib.parse
 from pathlib import Path
 from typing import List
+
+import requests
 
 import edge_tts
 from moviepy.editor import AudioFileClip, ImageClip, concatenate_videoclips
@@ -28,8 +32,15 @@ class VideoEngine:
 
     def __init__(self) -> None:
         self.image_engine = ImageEngine()
+        self.last_provider = "local-slideshow"
 
     def build(self, title: str, data: dict, theme: dict | None = None) -> Path:
+        if os.getenv("AURORA_VIDEO_PROVIDER", "local").strip().lower() == "pollinations":
+            remote_path = self._build_pollinations_video(title, data)
+            if remote_path is not None:
+                self.last_provider = "pollinations"
+                return remote_path
+        self.last_provider = "local-slideshow"
         scenes = data.get("scenes") or [{"prompt": title, "narration": title}]
         if not isinstance(scenes, list):
             raise ValidationError("'scenes' must be a list of {prompt, narration} objects.")
@@ -99,6 +110,69 @@ class VideoEngine:
                 asset.unlink(missing_ok=True)
             if not success and out_path is not None:
                 out_path.unlink(missing_ok=True)
+
+    def _build_pollinations_video(self, title: str, data: dict) -> Path | None:
+        """Optional hosted video provider. Requires a Pollinations key and may be billable."""
+        token = os.getenv("POLLINATIONS_API_KEY")
+        if not token:
+            log.warning("Pollinations video selected but POLLINATIONS_API_KEY is not configured; using local slideshow.")
+            return None
+        scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+        prompt = str(data.get("prompt") or " ".join(
+            str(scene.get("prompt") or scene.get("text") or "") for scene in scenes if isinstance(scene, dict)
+        ) or title).strip()[:2000]
+        if not prompt:
+            prompt = title
+        try:
+            duration = max(1, min(15, int(data.get("duration", 5))))
+        except (TypeError, ValueError):
+            duration = 5
+        model = os.getenv("AURORA_POLLINATIONS_VIDEO_MODEL", "alibaba/wan-2.6")
+        params = {
+            "model": model,
+            "duration": duration,
+            "aspectRatio": str(data.get("aspect_ratio") or "16:9"),
+            "audio": str(bool(data.get("audio", False))).lower(),
+        }
+        url = f"https://gen.pollinations.ai/video/{urllib.parse.quote(prompt, safe='')}"
+        response = None
+        output_path = None
+        try:
+            response = requests.get(
+                url, params=params, headers={"Authorization": f"Bearer {token}", "Accept": "video/mp4"},
+                timeout=(15, 300), stream=True,
+            )
+            if response.status_code != 200 or "video" not in response.headers.get("Content-Type", "").lower():
+                log.warning("Pollinations video provider returned HTTP %s", response.status_code)
+                return None
+            handle = tempfile.NamedTemporaryFile(delete=False, suffix=self.extension)
+            output_path = Path(handle.name)
+            total = 0
+            with handle:
+                for chunk in response.iter_content(chunk_size=1024 * 256):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > 100_000_000:
+                        raise ValidationError("Generated video exceeds the 100 MB output limit.")
+                    handle.write(chunk)
+            with output_path.open("rb") as video_file:
+                video_file.seek(4)
+                if output_path.stat().st_size < 5000 or video_file.read(4) != b"ftyp":
+                    raise ValidationError("Hosted video provider returned an invalid MP4.")
+            return output_path
+        except ValidationError:
+            if output_path:
+                output_path.unlink(missing_ok=True)
+            raise
+        except Exception as exc:  # remote outage should preserve the local video path
+            log.warning("Pollinations video generation failed (%s)", type(exc).__name__)
+            if output_path:
+                output_path.unlink(missing_ok=True)
+            return None
+        finally:
+            if response is not None:
+                response.close()
 
     def _narrate(self, text: str, voice: str, temp_assets: List[Path]):
         """Return an AudioFileClip for ``text`` or None when speech synthesis fails."""
