@@ -8,6 +8,8 @@ AURORA Creation Engine is an independently deployable HTTP service. Client appli
 - OpenAPI schema: `GET /openapi.json`
 - Interactive API reference: `GET /docs`
 - Capability catalogue: `GET /api/v1/capabilities`
+- Specialist engine catalogue: `GET /api/v1/engines`
+- Provider catalogue: `GET /api/v1/providers`
 
 Do not hard-code the current Render hostname into an SDK; make the base URL configurable.
 
