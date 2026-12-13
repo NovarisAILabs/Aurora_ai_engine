@@ -46,7 +46,9 @@ def detect_language(text: str) -> dict[str, Any]:
     if len(cleaned) < 3:
         raise ValueError("Provide at least three characters for language detection.")
     try:
-        from langdetect import detect_langs
+        from langdetect import DetectorFactory, detect_langs
+        # Pin langdetect's internal RNG so the same input yields stable results.
+        DetectorFactory.seed = 0
         guesses = detect_langs(cleaned[:5000])
         if not guesses:
             raise ValueError("Language could not be identified with confidence.")
@@ -196,7 +198,7 @@ def translate_text(text: str, target_language: str, source_language: str = "auto
         detected = {"language": source.lower(), "confidence": 1.0, "method": "provided"}
     providers = configured_translation_providers()
     if not providers:
-        raise TranslationUnavailable("No translation provider is configured. Set DEEPL_API_KEY, GOOGLE_TRANSLATE_API_KEY or LIBRETRANSLATE_URL.")
+        raise TranslationUnavailable("No translation provider is configured. Set DEEPL_API_KEY, GOOGLE_TRANSLATE_API_KEY, AZURE_TRANSLATOR_KEY or LIBRETRANSLATE_URL.")
     calls = {"deepl": _translate_deepl, "google": _translate_google, "libretranslate": _translate_libre, "azure": _translate_azure, "groq": _translate_groq, "gemini": _translate_gemini}
     errors: dict[str, str] = {}
     for provider in providers:
