@@ -392,6 +392,10 @@ def media_image_to_video(
     try:
         _, source = resolve_media_ref(media_ref, expected_kind="image")
         from PIL import Image
+        # MoviePy 1.0.3 still references PIL.Image.ANTIALIAS, removed in Pillow 10.
+        # Keep the pinned MoviePy renderer compatible with the current Pillow release.
+        if not hasattr(Image, "ANTIALIAS") and hasattr(Image, "Resampling"):
+            Image.ANTIALIAS = Image.Resampling.LANCZOS
         from moviepy.editor import ImageClip, CompositeVideoClip
         with Image.open(source) as original:
             image = original.convert("RGB")
