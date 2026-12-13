@@ -10,6 +10,8 @@ import logging
 import os
 import requests
 
+from core.blueprint_validator import blueprint_issue
+
 logger = logging.getLogger("aurora.ai_planner")
 
 SYSTEM_INSTRUCTIONS = {
@@ -82,6 +84,10 @@ def plan_blueprint(engine_type: str, user_prompt: str) -> dict | None:
             continue
         if not isinstance(parsed.get("data"), dict):
             logger.warning("%s blueprint has no object-valued data; failing over", provider_name)
+            continue
+        issue = blueprint_issue(engine_type, parsed["data"])
+        if issue:
+            logger.warning("%s returned an unusable %s blueprint: %s; failing over", provider_name, engine_type, issue)
             continue
         parsed["engine_type"] = engine_type
         parsed["title"] = str(parsed.get("title") or user_prompt[:120])[:200]
