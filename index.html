@@ -10,6 +10,10 @@
     header { background: #0f172a; border-bottom: 1px solid #1e293b; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; }
     header h1 { font-size: 1.05rem; font-weight: 700; color: #38bdf8; letter-spacing: 0.5px; }
     header span { font-size: 0.75rem; background: #064e3b; color: #34d399; padding: 3px 9px; border-radius: 99px; font-weight: 600; }
+    header span.warn { background: #78350f; color: #fbbf24; }
+    header span.down { background: #7f1d1d; color: #fca5a5; }
+    .eng-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .note { margin-top: 8px; font-size: 0.78rem; color: #fbbf24; }
     #chat { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
     .msg { max-width: 85%; padding: 12px 15px; border-radius: 14px; font-size: 0.92rem; line-height: 1.45; word-wrap: break-word; }
     .bot { background: #1e293b; align-self: flex-start; border-bottom-left-radius: 4px; color: #e2e8f0; }
@@ -30,7 +34,7 @@
 <body>
   <header>
     <h1>⚡ AURORA Creation Engine</h1>
-    <span>● 6 Engines Online</span>
+    <span id="status">● Checking…</span>
   </header>
 
   <div id="chat">
@@ -77,6 +81,30 @@
         input.placeholder = placeholders[currentEngine];
       });
     });
+
+    // Anything that came from the user or the server is escaped before it touches innerHTML.
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function loadHealth() {
+      const badge = document.getElementById("status");
+      try {
+        const res = await fetch("/health");
+        const h = await res.json();
+        const down = Object.keys(h.unavailable || {});
+        document.querySelectorAll(".eng-btn").forEach(b => {
+          if (down.includes(b.dataset.eng)) { b.disabled = true; b.title = h.unavailable[b.dataset.eng]; }
+        });
+        badge.textContent = `● ${h.engines.length} Engine${h.engines.length === 1 ? "" : "s"} Online`;
+        badge.className = down.length ? "warn" : "";
+        if (down.length) badge.title = "Unavailable: " + down.join(", ");
+      } catch (e) {
+        badge.textContent = "● Server unreachable";
+        badge.className = "down";
+      }
+    }
+    loadHealth();
 
     function addMsg(html, sender) {
       const div = document.createElement("div");
@@ -157,21 +185,32 @@
       const text = input.value.trim();
       if (!text) return;
       input.value = "";
-      addMsg(`<b>[${currentEngine.toUpperCase()}]</b> ${text}`, "user");
-      const statusMsg = addMsg("⏳ Building & validating your file...", "bot");
+      addMsg(`<b>[${esc(currentEngine.toUpperCase())}]</b> ${esc(text)}`, "user");
+      const statusMsg = addMsg(currentEngine === "video"
+        ? "⏳ Rendering video — this can take a minute or two..."
+        : "⏳ Building & validating your file...", "bot");
       sendBtn.disabled = true;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6 * 60 * 1000);
 
       try {
         const payload = buildPayload(currentEngine, text);
-        const res = await fetch("/api/v1/create", {
+        const send = () => fetch("/api/v1/create", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
+          headers: { "Content-Type": "application/json", ...(apiKey() ? { "X-API-Key": apiKey() } : {}) },
+          body: JSON.stringify(payload),
+          signal: controller.signal
         });
 
+        let res = await send();
+        if (res.status === 401) {
+          const key = prompt("This server needs an API key:");
+          if (key) { sessionStorage.setItem("aurora_key", key.trim()); res = await send(); }
+        }
+
         if (!res.ok) {
-          const err = await res.text();
-          statusMsg.innerHTML = `❌ Error (${res.status}): ${err}`;
+          statusMsg.innerHTML = `❌ ${esc(await describeError(res))}`;
           return;
         }
 
@@ -180,6 +219,7 @@
         const disp = res.headers.get("Content-Disposition") || "";
         const match = disp.match(/filename="?([^"]+)"?/);
         const filename = match ? match[1] : `aurora_${currentEngine}_output`;
+        const provider = res.headers.get("X-Aurora-Provider");
 
         let preview = "";
         if (blob.type.startsWith("image/")) {
@@ -187,13 +227,35 @@
         } else if (blob.type.startsWith("video/")) {
           preview = `<video src="${url}" controls class="preview-vid"></video>`;
         }
+        const note = provider === "local-fallback"
+          ? `<div class="note">⚠️ No AI image provider responded, so this is a placeholder. Set <code>HF_TOKEN</code> on the server or try again later.</div>`
+          : provider ? `<div class="note" style="color:#94a3b8">Generated via ${esc(provider)}</div>` : "";
 
-        statusMsg.innerHTML = `✅ <b>${filename}</b> is ready!${preview}<br><a href="${url}" download="${filename}" class="dl-btn">⬇️ Download File</a>`;
+        statusMsg.innerHTML = `✅ <b>${esc(filename)}</b> is ready!${preview}${note}<br><a href="${url}" download="${esc(filename)}" class="dl-btn">⬇️ Download File</a>`;
       } catch (e) {
-        statusMsg.innerHTML = `❌ Request failed: ${e.message}`;
+        const msg = e.name === "AbortError" ? "Timed out after 6 minutes." : e.message;
+        statusMsg.innerHTML = `❌ Request failed: ${esc(msg)}`;
       } finally {
+        clearTimeout(timer);
         sendBtn.disabled = false;
       }
+    }
+
+    function apiKey() { try { return sessionStorage.getItem("aurora_key") || ""; } catch (e) { return ""; } }
+
+    // Turns the server's JSON error body into one readable line (falls back to raw text).
+    async function describeError(res) {
+      const raw = await res.text();
+      let detail = raw;
+      try {
+        const j = JSON.parse(raw);
+        detail = typeof j.detail === "string" ? j.detail
+          : Array.isArray(j.detail) ? j.detail.map(d => `${(d.loc || []).slice(1).join(".")}: ${d.msg}`).join("; ")
+          : raw;
+        if (j.request_id) detail += ` (ref ${j.request_id})`;
+      } catch (e) { /* not JSON */ }
+      const retry = res.headers.get("Retry-After");
+      return `Error ${res.status}: ${detail || res.statusText}${retry ? ` — retry in ${retry}s` : ""}`;
     }
 
     sendBtn.addEventListener("click", handleSend);

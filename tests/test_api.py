@@ -1,0 +1,70 @@
+"""API-level tests. Skipped automatically if FastAPI/httpx are not installed."""
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import main  # noqa: E402
+
+client = TestClient(main.app)
+
+
+def test_health_lists_engines():
+    body = client.get("/health").json()
+    assert "spreadsheet" in body["engines"]
+    assert isinstance(body["unavailable"], dict)
+
+
+def test_ui_is_served():
+    assert "AURORA" in client.get("/").text
+
+
+def test_unknown_engine_is_rejected():
+    res = client.post("/api/v1/create", json={"engine_type": "nope", "title": "x"})
+    assert res.status_code == 422  # rejected by the request schema
+
+
+def test_spreadsheet_roundtrip_returns_valid_xlsx():
+    res = client.post(
+        "/api/v1/create",
+        json={
+            "engine_type": "spreadsheet",
+            "title": "Smoke test",
+            "data": {"rows": [{"category": "A", "value": 1}, {"category": "B", "value": 2}],
+                     "category_key": "category", "value_key": "value"},
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert res.content[:4] == b"PK\x03\x04"
+    assert res.headers["x-aurora-engine"] == "spreadsheet"
+
+
+def test_image_roundtrip_is_png_and_reports_provider(monkeypatch):
+    engine = main.ENGINES["image"]
+    for name in list(engine._providers):
+        monkeypatch.setitem(engine._providers, name, lambda *a, **k: None)
+    res = client.post("/api/v1/create", json={"engine_type": "image", "title": "amoeba", "data": {"prompt": "amoeba"}})
+    assert res.status_code == 200, res.text
+    assert res.content[:4] == b"\x89PNG"
+    assert res.headers["x-aurora-provider"] == "local-fallback"
+
+
+def test_engine_errors_are_json_not_plain_text(monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(main.ENGINES["document"], "build", broken)
+    res = client.post("/api/v1/create", json={"engine_type": "document", "title": "x"})
+    assert res.status_code == 500
+    assert "kaboom" in res.json()["detail"]
+
+
+def test_api_key_is_enforced(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "secret")
+    payload = {"engine_type": "design", "title": "x", "data": {"kind": "banner", "message": "hi"}}
+    assert client.post("/api/v1/create", json=payload).status_code == 401
+    ok = client.post("/api/v1/create", json=payload, headers={"X-API-Key": "secret"})
+    assert ok.status_code == 200, ok.text

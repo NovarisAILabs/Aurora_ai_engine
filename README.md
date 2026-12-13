@@ -13,7 +13,12 @@ engines/spreadsheet.py   openpyxl -> .xlsx (formulas, charts, styling)
 engines/presentation.py  python-pptx -> .pptx (titles, bullets, speaker notes)
 engines/document.py      python-docx -> .docx (headings, paragraphs, tables)
 engines/design.py        Pillow -> .png (bar/line/pie charts, banners)
+engines/image.py         AI image generation (Pollinations / Hugging Face FLUX, labelled local fallback)
+engines/video.py         narrated multi-scene .mp4 (images + edge-tts + moviepy)
+core/runtime.py          safe output dir, slugs, rate limiter
 ```
+
+Engines load independently: if one optional dependency is missing (e.g. moviepy), only that engine is disabled and `/health` reports it under `unavailable`.
 
 Every request flows: Orchestrator -> engine -> math engine (numbers first) -> file build -> validator (signature, size, non-empty) -> downloadable `FileResponse`.
 
@@ -163,5 +168,27 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 ## Deployment notes
 
 - **Docker / Hugging Face Spaces:** `Dockerfile` is Space-ready (port respects `$PORT`, defaults to 7860). Build with `docker build -t aurora . && docker run -p 7860:7860 aurora`.
-- Generated files are written to `generated/` (override with the `AURORA_OUTPUT_DIR` env var).
+- Generated files are staged in `AURORA_OUTPUT_DIR` (falls back to the system temp dir if that folder isn't writable) and deleted right after download.
+- The container runs as uid 1000, matching Hugging Face Spaces.
+
+### Configuration (environment variables / Space secrets)
+
+| Variable | Purpose |
+| --- | --- |
+| `HF_TOKEN` | Enables the Hugging Face FLUX image provider (recommended; free token) |
+| `AURORA_IMAGE_PROVIDERS` | Provider order, default `pollinations,huggingface` |
+| `AURORA_API_KEY` | If set, `/api/v1/create` requires an `X-API-Key` header |
+| `AURORA_RATE_LIMIT` | Requests per minute per IP (default 20, `0` disables) |
+| `AURORA_CORS_ORIGINS` | Comma separated allowed origins (default `*`) |
+| `AURORA_RETENTION_MINUTES` | Stale staged files are purged at startup (default 60) |
+| `LOG_LEVEL` | Default `INFO` |
+
+If the image engine returns a placeholder labelled "AURORA VISUAL - PLACEHOLDER", no image provider responded. The response header `X-Aurora-Provider` tells you which one produced each image.
+
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
 - Formula evaluation accepts arithmetic expressions only (numbers, `+ - * / % ** //`, parentheses) via an AST whitelist — no code execution.
