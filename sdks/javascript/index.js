@@ -58,6 +58,7 @@ export class AuroraClient {
   }
 
   capabilities() { return this.request("/api/v1/capabilities"); }
+  engines() { return this.request("/api/v1/engines"); }
   providers() { return this.request("/api/v1/providers"); }
   usage() { return this.request("/api/v1/usage"); }
   create(payload) { return this.request("/api/v1/create", { method: "POST", body: payload, binary: true }); }
