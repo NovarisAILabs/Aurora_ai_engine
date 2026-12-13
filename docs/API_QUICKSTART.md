@@ -144,3 +144,21 @@ Set `AURORA_TENANT_RATE_LIMIT` to tune the per-tenant request limit. The existin
 - Node.js 18+: `sdks/javascript/index.js`
 
 Both clients expose structured creation, smart creation, job submission/status/cancellation/download, capability/provider discovery, tenant usage and research search. Keep the API base URL configurable.
+
+
+## Translation and language detection
+
+`POST /api/v1/translate` accepts `{"text":"Good morning","source_language":"auto","target_language":"fr"}`. The source language is detected locally, then the configured DeepL, Google Cloud Translation or LibreTranslate providers are tried. `GET /api/v1/translate/languages` returns the union of supported target languages reported by the configured providers. Language coverage differs by provider and pair; this is not a promise that every language pair is supported.
+
+`POST /api/v1/translate/detect` identifies the likely source language without requiring a translation API key. `POST /api/v1/translate/batch` accepts up to 50 text segments.
+
+Configure `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, or `LIBRETRANSLATE_URL` (and optional `LIBRETRANSLATE_API_KEY`). Text is sent only to providers the operator explicitly configures.
+
+## Additional service endpoints
+
+- `POST /api/v1/audio/speech`: standalone MP3 speech generation.
+- `POST /api/v1/audio/transcribe`: transcribe an uploaded audio media reference; requires explicit request and server approval.
+- `POST /api/v1/education/lesson` and `/api/v1/education/quiz`: lesson scaffolds and source-grounded practice prompts.
+- `POST /api/v1/support/answer`: retrieve relevant passages from caller-supplied knowledge.
+- `POST /api/v1/business/metrics`: calculate KPI changes from caller-supplied data.
+- `POST /api/v1/agents/plan`: validate an allowlisted, approval-aware internal workflow plan; does not execute arbitrary actions.
