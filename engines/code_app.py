@@ -98,7 +98,7 @@ class CodeAppEngine:
                 raise ValidationError("Generated project image paths must end in .png.")
             if image_name in normalized or image_name in binary_files:
                 raise ValidationError(f"Duplicate project path: {image_name}")
-            visual_path = build_image_asset(visual_spec, f"{title}_project_image_{idx + 1}", 768, 768, seed=500 + idx)
+            visual_path = build_image_asset(visual_spec, f"{title}_project_image_{idx + 1}", 768, 768, seed=500 + idx, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
             try:
                 image_bytes = visual_path.read_bytes()
             finally:
