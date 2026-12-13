@@ -13,6 +13,22 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aurora
+          POSTGRES_PASSWORD: aurora_test
+          POSTGRES_DB: aurora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aurora -d aurora_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AURORA_TEST_POSTGRES_URL: postgresql://aurora:aurora_test@localhost:5432/aurora_test
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
