@@ -50,16 +50,18 @@ class VideoEngine:
         else:
             configured = os.getenv(
                 "AURORA_VIDEO_PROVIDERS",
-                "fal,huggingface_providers,pollinations,local",
+                "huggingface_zerogpu,fal,huggingface_providers,pollinations,local",
             )
-            allowed = {"fal", "huggingface_providers", "pollinations", "wan_diffusers", "local"}
+            allowed = {"huggingface_zerogpu", "fal", "huggingface_providers", "pollinations", "wan_diffusers", "local"}
             providers = [item.strip().lower() for item in configured.split(",") if item.strip().lower() in allowed]
             if "local" not in providers:
                 providers.append("local")
 
         for provider in providers:
             try:
-                if provider == "fal":
+                if provider == "huggingface_zerogpu":
+                    remote_path = self._build_hf_zerogpu_video(title, data)
+                elif provider == "fal":
                     remote_path = self._build_fal_video(title, data)
                 elif provider == "huggingface_providers":
                     remote_path = self._build_hf_video(title, data)
@@ -73,6 +75,7 @@ class VideoEngine:
                     remote_path = None
                 if remote_path is not None:
                     self.last_provider = {
+                        "huggingface_zerogpu": "huggingface-zerogpu-ltx-2.3",
                         "huggingface_providers": "huggingface-inference-providers",
                         "wan_diffusers": "wan2.1-diffusers",
                     }.get(provider, provider)
@@ -280,6 +283,69 @@ class VideoEngine:
             log.exception("Wan2.1 generation failed")
             raise ValidationError(f"Wan2.1 generation failed ({type(exc).__name__}).") from exc
 
+
+
+    def _build_hf_zerogpu_video(self, title: str, data: dict) -> Path | None:
+        """Generate real AI video through an explicitly enabled HF ZeroGPU Gradio Space."""
+        enabled = os.getenv("AURORA_HF_ZEROGPU_ENABLED", "false").strip().lower()
+        if enabled not in {"1", "true", "yes"}:
+            return None
+        token = os.getenv("HF_TOKEN2") or os.getenv("HF_TOKEN")
+        if not token:
+            log.warning("Hugging Face ZeroGPU requires HF_TOKEN2 or HF_TOKEN; skipping.")
+            return None
+
+        space = os.getenv("AURORA_HF_ZEROGPU_SPACE", "Lightricks/LTX-2-3").strip()
+        api_name = os.getenv("AURORA_HF_ZEROGPU_API", "/generate_video").strip()
+        scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+        prompt = str(data.get("prompt") or " ".join(
+            str(scene.get("prompt") or scene.get("text") or "")
+            for scene in scenes if isinstance(scene, dict)
+        ) or title).strip()[:2000]
+        if not prompt:
+            return None
+
+        try:
+            duration = float(os.getenv("AURORA_HF_ZEROGPU_DURATION", "2"))
+        except (TypeError, ValueError):
+            duration = 2.0
+        duration = min(5.0, max(1.0, duration))
+        output_path: Path | None = None
+        try:
+            from gradio_client import Client
+
+            client = Client(space, token=token, verbose=False)
+            result = client.predict(
+                None, prompt, duration, True,
+                int(data.get("seed", 42)), True, 512, 768,
+                api_name=api_name,
+            )
+            video_result = result[0] if isinstance(result, (tuple, list)) else result
+            if isinstance(video_result, dict):
+                video_result = video_result.get("path") or video_result.get("name") or video_result.get("url")
+            if isinstance(video_result, (bytes, bytearray)):
+                raw = bytes(video_result)
+            elif isinstance(video_result, (str, os.PathLike)) and Path(video_result).is_file():
+                raw = Path(video_result).read_bytes()
+            else:
+                raise ValidationError("Hugging Face ZeroGPU did not return a downloadable MP4 file.")
+
+            if len(raw) > 100_000_000:
+                raise ValidationError("Hugging Face ZeroGPU video exceeds the 100 MB output limit.")
+            handle = tempfile.NamedTemporaryFile(delete=False, suffix=self.extension)
+            output_path = Path(handle.name)
+            with handle:
+                handle.write(raw)
+            with output_path.open("rb") as video_file:
+                video_file.seek(4)
+                if output_path.stat().st_size < 5000 or video_file.read(4) != b"ftyp":
+                    raise ValidationError("Hugging Face ZeroGPU returned an invalid MP4.")
+            return output_path
+        except Exception as exc:  # noqa: BLE001 - preserve provider failover
+            log.warning("Hugging Face ZeroGPU video generation failed (%s)", type(exc).__name__)
+            if output_path:
+                output_path.unlink(missing_ok=True)
+            return None
 
     def _build_fal_video(self, title: str, data: dict) -> Path | None:
         """Generate video on a separately hosted fal GPU endpoint; opt-in and may be billable."""

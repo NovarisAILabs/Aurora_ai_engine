@@ -162,3 +162,46 @@ def test_video_provider_chain_falls_through_to_huggingface(monkeypatch, tmp_path
     assert result == output
     assert calls == ["fal", "huggingface"]
     assert engine.last_provider == "huggingface-inference-providers"
+
+
+def test_hf_zerogpu_video_requires_explicit_enable(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "test-token")
+    monkeypatch.delenv("AURORA_HF_ZEROGPU_ENABLED", raising=False)
+    engine = VideoEngine()
+    assert engine._build_hf_zerogpu_video("sample", {}) is None
+
+
+def test_hf_zerogpu_video_generates_and_validates_mp4(monkeypatch, tmp_path):
+    calls = {}
+    media = bytes([0, 0, 0, 24]) + b"ftyp" + (b"v" * 6000)
+
+    class FakeClient:
+        def __init__(self, space, **kwargs):
+            calls["space"] = space
+            calls["client"] = kwargs
+
+        def predict(self, *args, **kwargs):
+            calls["args"] = args
+            calls["api"] = kwargs["api_name"]
+            output = tmp_path / "generated.mp4"
+            output.write_bytes(media)
+            return (str(output), "<p>metadata</p>")
+
+    monkeypatch.setitem(sys.modules, "gradio_client", SimpleNamespace(Client=FakeClient))
+    monkeypatch.setenv("HF_TOKEN", "test-token")
+    monkeypatch.setenv("AURORA_HF_ZEROGPU_ENABLED", "true")
+    monkeypatch.delenv("AURORA_HF_ZEROGPU_SPACE", raising=False)
+    monkeypatch.delenv("AURORA_HF_ZEROGPU_API", raising=False)
+    engine = VideoEngine()
+    output = engine._build_hf_zerogpu_video("sample", {"prompt": "A red kite flying over a beach"})
+    try:
+        assert output is not None
+        assert output.read_bytes() == media
+        assert calls["space"] == "Lightricks/LTX-2-3"
+        assert calls["api"] == "/generate_video"
+        assert calls["args"][1] == "A red kite flying over a beach"
+        assert calls["args"][2] == 2.0
+        assert calls["args"][3] is True
+    finally:
+        if output:
+            output.unlink(missing_ok=True)
