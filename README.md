@@ -42,7 +42,19 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 
 ## Studio behaviour
 
-Natural-language prompts in the studio use `/api/v1/smart-create` and the multi-provider planner. Pasting a JSON payload continues to use `/api/v1/create` for deterministic/manual builds. The Code / App engine packages validated source files into a ZIP; generated code is **not executed** by this service. Run projects only in a separately isolated environment after review.
+Natural-language prompts in the studio use `/api/v1/smart-create` and the multi-provider planner. Pasting a JSON payload continues to use `/api/v1/create` for deterministic/manual builds. The Code / App engine packages validated source files and generated image assets into a ZIP; generated code is **not executed** by this service. Run projects only in a separately isolated environment after review.
+
+### Shared visual assets
+
+All artifact engines can now include generated visuals where supported:
+- Documents: add an `image` or `image_prompt` field to a section; optional `caption`.
+- Presentations: add an `image` or `image_prompt` field to a slide; optional `caption`.
+- Spreadsheets: add an `images` list with `prompt` and a worksheet `cell` (for example `D2`).
+- Graphic design: add `image_prompt` (or `background_image`) to create a generated image background; `kind` accepts `poster` and `cover`.
+- Code/App projects: add an `images` list with `prompt` and an optional safe ZIP `path` such as `assets/hero.png`.
+- Videos: the existing scene engine uses the improved image engine for each scene.
+
+Embedded image specs accept a prompt string or an object with `prompt`, optional `caption`, `style`, `negative_prompt`, and `seed`. Each artifact is limited to eight generated embedded images.
 
 ## Sample payloads
 
@@ -181,8 +193,15 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 
 | Variable | Purpose |
 | --- | --- |
-| `HF_TOKEN` | Enables the Hugging Face FLUX image provider (recommended; free token) |
-| `AURORA_IMAGE_PROVIDERS` | Provider order, default `pollinations,huggingface` |
+| `HF_TOKEN` | Enables the Hugging Face image inference provider; check current provider billing before use |
+| `AURORA_IMAGE_PROVIDERS` | Provider order, default `pollinations_v2,huggingface,diffusers,pollinations` |
+| `POLLINATIONS_API_KEY` | Enables current Pollinations image API and optional hosted video generation; usage may be billable |
+| `AURORA_POLLINATIONS_IMAGE_MODEL` | Image model ID; default `black-forest-labs/flux.1-schnell` |
+| `AURORA_IMAGE_QUALITY` | Pollinations image quality hint; default `high` |
+| `AURORA_LOCAL_IMAGE_MODEL` | Optional local Diffusers image model ID, e.g. `black-forest-labs/FLUX.1-schnell` |
+| `AURORA_VIDEO_PROVIDER` | `local` (default), `wan_diffusers`, or `pollinations` |
+| `AURORA_WAN_MODEL` | Wan Diffusers model ID; default `Wan-AI/Wan2.1-T2V-1.3B-Diffusers` |
+| `AURORA_POLLINATIONS_VIDEO_MODEL` | Hosted video model ID; default `alibaba/wan-2.6` |
 | `AURORA_API_KEY` | If set, both creation endpoints require an `X-API-Key` header |
 | `AURORA_RATE_LIMIT` | Requests per minute per IP (default 20, `0` disables) |
 | `AURORA_CORS_ORIGINS` | Comma separated allowed origins (default `*`) |
@@ -190,6 +209,10 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 | `LOG_LEVEL` | Default `INFO` |
 
 If the image engine returns a placeholder labelled "AURORA VISUAL - PLACEHOLDER", no image provider responded. The response header `X-Aurora-Provider` tells you which one produced each image.
+
+### Open model repositories and compute notes
+
+See [models/README.md](models/README.md) for the open-weight image and video model integrations. Open model weights may be free to download under their stated licenses, but running them still requires suitable GPU compute. The local Diffusers and Wan backends are optional and are not installed by the default lightweight requirements. Pollinations and hosted inference services may charge for generation; configure them only after reviewing their current terms and pricing.
 
 ### Tests
 
