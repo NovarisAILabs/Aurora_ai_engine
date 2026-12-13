@@ -386,7 +386,7 @@ Configure one or more provider integrations:
 - `LIBRETRANSLATE_URL` and optionally `LIBRETRANSLATE_API_KEY`.
 - `AZURE_TRANSLATOR_KEY` and optionally `AZURE_TRANSLATOR_REGION` / `AZURE_TRANSLATOR_ENDPOINT`.
 
-The API automatically detects source language locally when `source_language` is `auto`. Translation then tries configured providers in order: DeepL, Google Cloud Translation, LibreTranslate, and Azure Translator. Provider support differs by language and pair; `GET /api/v1/translate/languages` returns the union of catalogues that configured providers successfully expose. A configured provider may still reject a particular pair or quota. Text is sent only to providers explicitly configured by the operator.
+The API automatically detects source language locally when `source_language` is `auto`; if the input is too short for local detection, the selected provider can perform detection. Translation then tries configured providers in order: DeepL, Google Cloud Translation, LibreTranslate, and Azure Translator. Provider support differs by language and pair; `GET /api/v1/translate/languages` returns the union of catalogues that configured providers successfully expose. A configured provider may still reject a particular pair or quota. Text is sent only to providers explicitly configured by the operator.
 
 ```json
 {
