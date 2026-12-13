@@ -33,3 +33,21 @@ Hugging Face Inference Providers can route to many models, but current free acco
 - Keep the lightweight local renderer as a no-hosted-inference fallback.
 - Do not silently switch to a billable provider. Hosted Pollinations video is opt-in, and hosted image generation requires its configured key.
 - A model's open license does not pay for GPU hosting, model downloads, storage, or bandwidth.
+
+
+## Hosted GPU inference through fal
+
+AURORA also supports remote image and video inference through fal's asynchronous queue API. This keeps model execution off the AURORA API host: AURORA submits a prompt, waits for the queued job, retrieves the generated media, validates it, and passes it into the existing artifact pipeline.
+
+- Image provider name: `fal`; default endpoint: `fal-ai/flux/schnell`.
+- Video provider name: `fal`; set `AURORA_FAL_VIDEO_MODEL` to a video endpoint available to the fal account, then set `AURORA_VIDEO_PROVIDER=fal`.
+- Authentication: `FAL_API_KEY` (or `FAL_KEY`).
+- Optional wait limits: `AURORA_FAL_IMAGE_TIMEOUT` and `AURORA_FAL_VIDEO_TIMEOUT`.
+- The queue adapter validates the queue host and returned media host, checks MIME types, and enforces bounded image/video download sizes.
+- fal model APIs and serverless GPU execution are usage-metered. A free account or open model weights do not imply free unlimited inference. Review the chosen endpoint's current pricing and input schema before enabling it.
+
+The fal API is an external provider, not a hard dependency. If its key/model is absent or a request fails, image generation continues through the configured provider chain and video generation falls back to AURORA's existing local narrated-scene renderer.
+
+Official references:
+- [fal queue API](https://fal.ai/docs/documentation/model-apis/inference/queue)
+- [fal open-model inference and serverless deployment](https://fal.ai/docs/documentation/serverless/open-models)
