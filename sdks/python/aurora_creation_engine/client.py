@@ -124,6 +124,21 @@ class AuroraClient:
     def translation_languages(self) -> dict[str, Any]:
         return self._request("GET", "/api/v1/translate/languages").json()
 
+    def education_lesson(self, topic: str, level: str = "beginner", **options: Any) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/education/lesson", json={"topic": topic, "level": level, **options}).json()
+
+    def education_quiz(self, topic: str, **options: Any) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/education/quiz", json={"topic": topic, **options}).json()
+
+    def support_answer(self, question: str, knowledge: list[dict[str, Any]], max_sources: int = 3) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/support/answer", json={"question": question, "knowledge": knowledge, "max_sources": max_sources}).json()
+
+    def analyze_business_metrics(self, metrics: list[dict[str, Any]]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/business/metrics", json={"metrics": metrics}).json()
+
+    def plan_agent_task(self, goal: str, actions: list[str]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/agents/plan", json={"goal": goal, "actions": actions}).json()
+
     def synthesize_speech(self, text: str, voice: str = "en-US-AriaNeural", rate: str = "+0%") -> Artifact:
         return self._artifact(self._request("POST", "/api/v1/audio/speech", json={
             "text": text, "voice": voice, "rate": rate,
@@ -133,6 +148,9 @@ class AuroraClient:
         return self._request("POST", "/api/v1/audio/transcribe", data={
             "media_ref": media_ref, "allow_paid_inference": str(allow_paid_inference).lower(),
         }).json()
+
+    def research_pack(self, query: str, **options: Any) -> Artifact:
+        return self._artifact(self._request("POST", "/api/v1/research/pack", json={"query": query, **options}))
 
     def research(self, query: str, max_results: int = 10) -> dict[str, Any]:
         return self._request(
