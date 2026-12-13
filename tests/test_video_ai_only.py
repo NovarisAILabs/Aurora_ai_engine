@@ -44,7 +44,7 @@ def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_
     monkeypatch.setenv("HF_TOKEN2", "preferred-token")
     monkeypatch.setenv("HF_TOKEN", "fallback-token")
     video_path = tmp_path / "generated.mp4"
-    video_path.write_bytes(b"\x00\x00\x00\\x18ftyp" + b"x" * 6000)
+    video_path.write_bytes(b"\x00\x00\x00\x18ftyp" + b"x" * 6000)
     calls = {}
 
     class FakeClient:
