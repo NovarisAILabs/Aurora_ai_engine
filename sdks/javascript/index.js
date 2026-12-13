@@ -90,6 +90,9 @@ export class AuroraClient {
     return this.request("/api/v1/translate/detect", { method: "POST", body: { text } });
   }
   translationLanguages() { return this.request("/api/v1/translate/languages"); }
+  synthesizeSpeech(text, voice = "en-US-AriaNeural", rate = "+0%") {
+    return this.request("/api/v1/audio/speech", { method: "POST", body: { text, voice, rate }, binary: true });
+  }
   research(query, maxResults = 10) {
     return this.request("/api/v1/research/search", { method: "POST", body: { query, max_results: maxResults } });
   }
