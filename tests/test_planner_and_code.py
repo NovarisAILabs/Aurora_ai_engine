@@ -98,3 +98,24 @@ def test_code_engine_rejects_invalid_python_without_running_it():
 def test_code_engine_rejects_invalid_json():
     with pytest.raises(ValidationError, match="Invalid JSON"):
         CodeAppEngine().build("Broken", {"files": [{"path": "package.json", "content": "{bad json"}]})
+
+
+def test_code_planner_uses_local_school_template_when_all_providers_fail(monkeypatch):
+    monkeypatch.setattr(ai_planner, "_call_groq", lambda *args: None)
+    monkeypatch.setattr(ai_planner, "_call_gemini", lambda *args: None)
+    monkeypatch.setattr(ai_planner, "_call_pollinations_text", lambda *args: None)
+    result = ai_planner.plan_blueprint("code", "Create a Python school management app with students, teachers, attendance and grades")
+    assert result["planning_provider"] == "local-template"
+    paths = {item["path"] for item in result["data"]["files"]}
+    assert {"app.py", "tests/test_app.py", "requirements.txt"} <= paths
+    source = next(item["content"] for item in result["data"]["files"] if item["path"] == "app.py")
+    import ast
+    ast.parse(source)
+
+
+def test_image_provider_order_always_includes_free_fallback(monkeypatch):
+    from engines.image import ImageEngine
+    monkeypatch.setenv("AURORA_IMAGE_PROVIDERS", "fal,huggingface_providers")
+    order = ImageEngine()._provider_order()
+    assert order[:2] == ["fal", "huggingface_providers"]
+    assert order[-1] == "pollinations"
