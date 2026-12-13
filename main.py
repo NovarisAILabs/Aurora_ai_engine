@@ -25,6 +25,8 @@ import logging
 import os
 import shutil
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import threading
 import tempfile
 import time
@@ -41,6 +43,9 @@ from starlette.background import BackgroundTask
 
 from core.ai_planner import plan_blueprint
 from core.capabilities import capability_snapshot
+from core.jobs import JobStore
+from core.provider_registry import provider_snapshot
+from core.research_engine import ResearchProviderError, ResearchUnavailable, search as research_search
 from core.math_api import MathFormulaRequest, MathSummaryRequest, evaluate_expression, summarize_values
 from core.media_intelligence import inspect_media, resolve_media_ref, store_media
 from core.observability import RUNTIME_METRICS
@@ -53,7 +58,7 @@ from core.runtime import (
     safe_unlink,
 )
 from core.validator import ValidationError, Validator
-from schemas import CreationRequest, EngineType, WorkflowCreationRequest
+from schemas import AsyncCreationRequest, CreationRequest, EngineType, ResearchSearchRequest, WorkflowCreationRequest
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -97,7 +102,14 @@ for _name, (_module, _class) in ENGINE_SPECS.items():
 # --------------------------------------------------------------------------- storage
 OUTPUT_DIR = resolve_output_dir(os.getenv("AURORA_OUTPUT_DIR", "generated"))
 purge_stale(OUTPUT_DIR, env_int("AURORA_RETENTION_MINUTES", 60) * 60)
-log.info("Output directory: %s", OUTPUT_DIR)
+STATE_DIR = Path(os.getenv("AURORA_STATE_DIR", str(OUTPUT_DIR / ".state"))).expanduser()
+JOB_STORE = JobStore(
+    STATE_DIR / "creation_jobs.sqlite3",
+    OUTPUT_DIR,
+    retention_hours=env_int("AURORA_JOB_RETENTION_HOURS", 24),
+)
+JOB_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, min(8, env_int("AURORA_JOB_WORKERS", 2))))
+log.info("Output dir: %s; job state dir: %s", OUTPUT_DIR, STATE_DIR)
 
 MIME_TYPES = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -111,6 +123,28 @@ MIME_TYPES = {
 
 API_KEY = os.getenv("AURORA_API_KEY", "").strip()
 LIMITER = RateLimiter(env_int("AURORA_RATE_LIMIT", 20), 60)
+TENANT_LIMITER = RateLimiter(env_int("AURORA_TENANT_RATE_LIMIT", 120), 60)
+
+def _load_tenant_key_hashes() -> dict[str, str]:
+    """Load tenant_id -> SHA-256(API key) hashes; never retain bearer tokens."""
+    raw = os.getenv("AURORA_TENANT_API_KEYS_JSON", "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("must be a JSON object")
+        values = {}
+        for tenant_id, digest in parsed.items():
+            key = str(tenant_id).strip()[:80]
+            value = str(digest).strip().lower()
+            if key and len(value) == 64 and all(ch in "0123456789abcdef" for ch in value):
+                values[key] = value
+        return values
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise RuntimeError("AURORA_TENANT_API_KEYS_JSON must map tenant IDs to SHA-256 key hashes.") from exc
+
+TENANT_KEY_HASHES = _load_tenant_key_hashes()
 EXPOSED_HEADERS = [
     "Content-Disposition",
     "X-Aurora-Engine",
@@ -210,19 +244,42 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def guard(request: Request) -> None:
-    """Optional API-key check plus per-IP rate limiting for the create endpoints."""
-    if API_KEY:
-        supplied = request.headers.get("x-api-key", "")
+def guard(request: Request) -> str:
+    """Authenticate an API client and return its opaque tenant identity."""
+    ip = _client_ip(request)
+    supplied = request.headers.get("x-api-key", "")
+    principal: str
+    if TENANT_KEY_HASHES:
+        supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+        principal = ""
+        for tenant_id, expected_hash in TENANT_KEY_HASHES.items():
+            if hmac.compare_digest(supplied_hash, expected_hash):
+                principal = "tenant:" + tenant_id
+        if not principal and API_KEY and hmac.compare_digest(supplied.encode(), API_KEY.encode()):
+            principal = "legacy"
+        if not principal:
+            raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key header.")
+    elif API_KEY:
         if not hmac.compare_digest(supplied.encode(), API_KEY.encode()):
             raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key header.")
-    ip = _client_ip(request)
+        principal = "legacy"
+    else:
+        # Open deployments still isolate job ownership per caller address.
+        principal = "public:" + hashlib.sha256(ip.encode("utf-8")).hexdigest()[:24]
+
     if not LIMITER.allow(ip):
         raise HTTPException(
             status_code=429,
             detail="Rate limit exceeded. Please wait a moment and try again.",
             headers={"Retry-After": str(LIMITER.retry_after(ip))},
         )
+    if not TENANT_LIMITER.allow(principal):
+        raise HTTPException(
+            status_code=429,
+            detail="Tenant rate limit exceeded. Please wait before submitting more work.",
+            headers={"Retry-After": str(TENANT_LIMITER.retry_after(principal))},
+        )
+    return principal
 
 
 def _render_artifact(
@@ -310,13 +367,32 @@ def home() -> HTMLResponse:
 
 
 @app.get("/api/v1/capabilities")
-def capabilities(_: None = Depends(guard)) -> dict:
+def capabilities(_: str = Depends(guard)) -> dict:
     """List the platform's 15 capability families with honest live status."""
-    return capability_snapshot(set(ENGINES))
+    return capability_snapshot(set(ENGINES), research_configured=bool(provider_snapshot()["configured_count"]))
+
+
+@app.get("/api/v1/providers")
+def providers(_: str = Depends(guard)) -> dict:
+    """Return configured provider names and engine coverage without exposing secrets."""
+    return provider_snapshot()
+
+
+@app.post("/api/v1/research/search")
+def research_search_endpoint(payload: ResearchSearchRequest, _: str = Depends(guard)) -> dict:
+    """Search configured providers and return their source records with provenance."""
+    try:
+        return research_search(payload.query, payload.max_results)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ResearchUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ResearchProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/math/summarize")
-def math_summarize(payload: MathSummaryRequest, _: None = Depends(guard)) -> dict:
+def math_summarize(payload: MathSummaryRequest, _: str = Depends(guard)) -> dict:
     """Return deterministic descriptive statistics for a bounded numeric series."""
     try:
         return summarize_values(payload.values)
@@ -325,7 +401,7 @@ def math_summarize(payload: MathSummaryRequest, _: None = Depends(guard)) -> dic
 
 
 @app.post("/api/v1/math/evaluate")
-def math_evaluate(payload: MathFormulaRequest, _: None = Depends(guard)) -> dict:
+def math_evaluate(payload: MathFormulaRequest, _: str = Depends(guard)) -> dict:
     """Safely evaluate a numeric arithmetic expression without executing code."""
     try:
         return {"expression": payload.expression, "value": evaluate_expression(payload.expression)}
@@ -543,13 +619,147 @@ def media_image_to_video(
         MEDIA_VIDEO_SLOT.release()
 
 
+def _execute_async_job(job_id: str) -> None:
+    """Run a persisted creation task and leave its verified artifact for retrieval."""
+    payload = JOB_STORE.claim(job_id)
+    if payload is None:
+        return
+    try:
+        if payload.get("job_type") == "workflow":
+            workflow = WorkflowCreationRequest.model_validate({"title": payload.get("title"), "tasks": payload.get("tasks")})
+            response = workflow_create(workflow, None)
+        else:
+            engine_type = payload["engine_type"]
+            mode = payload.get("mode", "smart")
+            if mode == "smart":
+                prompt = payload.get("prompt", "")
+                planned = plan_blueprint(engine_type, prompt)
+                if planned and isinstance(planned.get("data"), dict):
+                    title = planned.get("title") or prompt[:120]
+                    data = planned["data"]
+                elif engine_type in {"image", "video"}:
+                    title, data = prompt[:120], {"prompt": prompt}
+                else:
+                    raise HTTPException(status_code=503, detail="AI planner could not produce a valid blueprint.")
+                if engine_type == "video":
+                    lowered = prompt.lower()
+                    explicit_ai = any(term in lowered for term in (
+                        "genuine ai video", "real ai video", "ai-generated video",
+                        "text-to-video", "text to video", "ltx-2.3", "no slideshow",
+                        "no ken burns", "ai video only",
+                    ))
+                    data = {**data, "require_ai_video": bool(payload.get("require_ai_video") or explicit_ai)}
+            else:
+                title, data = payload.get("title", "AURORA artifact"), payload.get("data", {})
+            response = _render_artifact(
+                engine_type, title, data, payload.get("theme"), bool(payload.get("allow_paid_inference", False))
+            )
+
+        artifact = Path(response.path).resolve()
+        if not artifact.is_relative_to(OUTPUT_DIR.resolve()) or not artifact.is_file():
+            raise RuntimeError("The engine did not return a managed, verified artifact.")
+        size = artifact.stat().st_size
+        headers = getattr(response, "headers", {})
+        JOB_STORE.complete(
+            job_id=job_id,
+            result_path=str(artifact),
+            filename=getattr(response, "filename", None) or artifact.name,
+            media_type=headers.get("content-type", "application/octet-stream"),
+            size_bytes=size,
+            provider=headers.get("x-aurora-provider"),
+            artifact_status=headers.get("x-aurora-artifact-status", "generated"),
+            duration_ms=int(headers.get("x-aurora-duration-ms", "0") or 0),
+        )
+    except HTTPException as exc:
+        JOB_STORE.fail(job_id, str(exc.detail))
+    except Exception as exc:  # do not leak request data or secrets into job status
+        log.exception("Async creation job failed [%s]", job_id)
+        JOB_STORE.fail(job_id, f"Creation failed ({type(exc).__name__}).")
+
+
+@app.on_event("startup")
+def resume_creation_queue() -> None:
+    """Fail interrupted executions transparently and resume jobs still queued in SQLite."""
+    interrupted = JOB_STORE.fail_interrupted()
+    if interrupted:
+        log.warning("Marked %d interrupted creation jobs as failed", interrupted)
+    for queued_job in JOB_STORE.queued_ids():
+        JOB_EXECUTOR.submit(_execute_async_job, queued_job)
+
+
+@app.post("/api/v1/jobs", status_code=202)
+def submit_creation_job(payload: AsyncCreationRequest, owner: str = Depends(guard)) -> dict:
+    """Queue a single artifact or multi-engine workflow and return immediately."""
+    request_data = payload.model_dump(mode="json")
+    engine_label = "workflow" if payload.job_type == "workflow" else str(payload.engine_type)
+    title = payload.title
+    try:
+        job_id = JOB_STORE.create(owner, request_data, title, engine_label)
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
+    try:
+        JOB_EXECUTOR.submit(_execute_async_job, job_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="The creation worker pool is unavailable.") from exc
+    return {
+        "job_id": job_id,
+        "state": "queued",
+        "status_url": f"/api/v1/jobs/{job_id}",
+        "download_url": f"/api/v1/jobs/{job_id}/download",
+        "retention_hours": JOB_STORE.retention_seconds // 3600,
+    }
+
+
+@app.get("/api/v1/jobs/{job_id}")
+def get_creation_job(job_id: str, owner: str = Depends(guard)) -> dict:
+    """Read a job status only when it belongs to the authenticated tenant."""
+    record = JOB_STORE.get(owner, job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Creation job not found.")
+    result = {key: value for key, value in record.items() if key != "result_path"}
+    result["status_url"] = f"/api/v1/jobs/{job_id}"
+    if result["state"] == "completed":
+        result["download_url"] = f"/api/v1/jobs/{job_id}/download"
+    return result
+
+
+@app.get("/api/v1/jobs/{job_id}/download")
+def download_creation_job(job_id: str, owner: str = Depends(guard)) -> FileResponse:
+    """Download a completed artifact owned by the requesting tenant."""
+    record = JOB_STORE.get_download(owner, job_id)
+    if record is None:
+        existing = JOB_STORE.get(owner, job_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Creation job not found.")
+        if existing["state"] != "completed":
+            raise HTTPException(status_code=409, detail=f"Creation job is {existing['state']}.")
+        raise HTTPException(status_code=410, detail="The generated artifact is no longer available.")
+    return FileResponse(
+        path=record["result_path"],
+        media_type=record["media_type"] or "application/octet-stream",
+        filename=record["filename"] or "aurora-artifact",
+        headers={
+            "X-Aurora-Engine": record["engine_type"],
+            "X-Aurora-Artifact-Status": record["artifact_status"] or "generated",
+            "X-Aurora-File-Size-Bytes": str(record["size_bytes"] or 0),
+            "X-Request-ID": uuid.uuid4().hex[:12],
+        },
+    )
+
+
+@app.get("/api/v1/usage")
+def tenant_usage(owner: str = Depends(guard)) -> dict:
+    """Return aggregate job usage for the authenticated tenant only."""
+    return JOB_STORE.usage(owner)
+
+
 @app.post("/api/v1/create")
-def create(request: CreationRequest, _: None = Depends(guard)) -> FileResponse:
+def create(request: CreationRequest, _: str = Depends(guard)) -> FileResponse:
     return _render_artifact(request.engine_type, request.title, request.data, request.theme, request.allow_paid_inference)
 
 
 @app.post("/api/v1/workflow-create")
-def workflow_create(req: WorkflowCreationRequest, _: None = Depends(guard)) -> FileResponse:
+def workflow_create(req: WorkflowCreationRequest, _: str = Depends(guard)) -> FileResponse:
     """Build up to six artifacts sequentially and return one verified ZIP bundle.
 
     Each task retains the normal engine validation, concurrency limits, and
@@ -628,7 +838,7 @@ def workflow_create(req: WorkflowCreationRequest, _: None = Depends(guard)) -> F
 
 
 @app.post("/api/v1/smart-create")
-def smart_create(req: SmartRequest, _: None = Depends(guard)) -> FileResponse:
+def smart_create(req: SmartRequest, _: str = Depends(guard)) -> FileResponse:
     planned = plan_blueprint(req.engine_type, req.prompt)
     if planned and "data" in planned:
         title = planned.get("title") or req.prompt[:120]
