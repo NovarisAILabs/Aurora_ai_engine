@@ -84,6 +84,10 @@ ENGINES: Dict[str, Any] = {}
 UNAVAILABLE: Dict[str, str] = {}
 SLOTS: Dict[str, threading.BoundedSemaphore] = {}
 
+# A process-wide cap prevents different engines from overcommitting small hosts.
+# Set AURORA_MAX_CONCURRENT_BUILDS to tune this independently of per-engine limits.
+BUILD_SLOT = threading.BoundedSemaphore(max(1, env_int("AURORA_MAX_CONCURRENT_BUILDS", 4)))
+
 for _name, (_module, _class) in ENGINE_SPECS.items():
     try:
         ENGINES[_name] = getattr(importlib.import_module(_module), _class)()
@@ -238,8 +242,16 @@ def _render_artifact(
             )
         raise HTTPException(status_code=400, detail=f"Unknown engine_type: {engine_type}")
 
+    if not BUILD_SLOT.acquire(timeout=2):
+        raise HTTPException(
+            status_code=503,
+            detail="AURORA is at its current build capacity. Try again shortly.",
+            headers={"Retry-After": "10"},
+        )
+
     slot = SLOTS[engine_type]
     if not slot.acquire(timeout=2):
+        BUILD_SLOT.release()
         raise HTTPException(
             status_code=503,
             detail=f"The {engine_type} engine is busy. Try again in a few seconds.",
@@ -273,6 +285,7 @@ def _render_artifact(
         raise HTTPException(status_code=500, detail="The selected engine could not complete this request.") from exc
     finally:
         slot.release()
+        BUILD_SLOT.release()
 
     headers = {
         "X-Aurora-Engine": engine_type,
