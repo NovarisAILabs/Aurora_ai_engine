@@ -323,3 +323,19 @@ def test_queued_job_can_be_cancelled_with_tenant_key(tmp_path, monkeypatch):
     response = client.delete(f"/api/v1/jobs/{job_id}", headers={"X-API-Key": "test-secret"})
     assert response.status_code == 202
     assert response.json()["state"] == "cancelled"
+
+
+def test_engine_catalogue_exposes_all_seven_specialists():
+    response = client.get("/api/v1/engines")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body["engines"]) == set(main.ENGINE_SPECS)
+    assert all(item["status"] in {"available", "unavailable"} for item in body["engines"].values())
+
+
+def test_research_endpoint_fails_clearly_when_no_search_provider_is_configured(monkeypatch):
+    for name in ("TAVILY_API_KEY", "BRAVE_SEARCH_API_KEY", "SERPAPI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    response = client.post("/api/v1/research/search", json={"query": "AURORA engine", "max_results": 5})
+    assert response.status_code == 503
+    assert "No web research provider is configured" in response.json()["detail"]
