@@ -61,7 +61,7 @@ class DocumentEngine:
             doc.add_heading(str(section["heading"]), level=1)
             visual_spec = image_spec_for(section)
             if visual_spec:
-                visual_path = build_image_asset(visual_spec, str(section["heading"]), 1200, 800)
+                visual_path = build_image_asset(visual_spec, str(section["heading"]), 1200, 800, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
                 try:
                     doc.add_picture(str(visual_path), width=Inches(5.8))
                     caption = image_caption(visual_spec)
@@ -149,7 +149,7 @@ class DocumentEngine:
             pdf.set_text_color(0, 0, 0)
             visual_spec = image_spec_for(section)
             if visual_spec:
-                visual_path = build_image_asset(visual_spec, str(section["heading"]), 1200, 800)
+                visual_path = build_image_asset(visual_spec, str(section["heading"]), 1200, 800, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
                 try:
                     pdf.image(str(visual_path), x=pdf.l_margin, w=pdf.w - pdf.l_margin - pdf.r_margin)
                     caption = image_caption(visual_spec)
