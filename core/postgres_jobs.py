@@ -140,7 +140,7 @@ class PostgresJobStore:
             row = db.execute("""
                 SELECT job_id,request_json FROM aurora_creation_jobs
                 WHERE state='queued' AND expires_at>%s
-                ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+                ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
             """, (now,)).fetchone()
             if not row:
                 return None
