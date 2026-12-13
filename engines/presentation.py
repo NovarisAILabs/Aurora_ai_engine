@@ -78,7 +78,7 @@ class PresentationEngine:
 
         visual_spec = image_spec_for(spec)
         if visual_spec:
-            visual_path = build_image_asset(visual_spec, heading, 1280, 720)
+            visual_path = build_image_asset(visual_spec, heading, 1280, 720, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
             try:
                 body.left = Inches(0.7)
                 body.top = Inches(1.55)
