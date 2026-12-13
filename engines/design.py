@@ -45,7 +45,7 @@ class DesignEngine:
         img = Image.new("RGB", (width, height), palette["background"])
         visual_spec = data.get("image") or data.get("image_prompt") or data.get("background_image")
         if visual_spec:
-            visual_path = build_image_asset(visual_spec, f"{title}_background", width, height)
+            visual_path = build_image_asset(visual_spec, f"{title}_background", width, height, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
             try:
                 with Image.open(visual_path) as generated:
                     background = ImageOps.fit(generated.convert("RGB"), (width, height))
