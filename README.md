@@ -396,7 +396,7 @@ The API automatically detects source language locally when `source_language` is 
 }
 ```
 
-Batch translation accepts 1-50 segments at `POST /api/v1/translate/batch`. Upload `.txt`, `.docx` or text-based `.pdf` files to `POST /api/v1/translate/file` to receive a translated DOCX/PDF. Scanned PDFs need OCR first. Language detection is also available locally through `POST /api/v1/translate/detect`, with configured Google/LibreTranslate fallback when local confidence is weak.
+Batch translation accepts 1-50 segments at `POST /api/v1/translate/batch`. Upload `.txt`, `.docx` or text-based `.pdf` files to `POST /api/v1/translate/file` to receive a translated DOCX/PDF. Scanned PDFs need OCR first. `POST /api/v1/translate/detect` prefers configured Google/LibreTranslate detection for broader coverage and falls back to local language detection when those providers are unavailable.
 
 ## Additional capability services
 
