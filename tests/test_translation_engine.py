@@ -126,3 +126,10 @@ def test_gemini_only_provider_has_no_fabricated_language_catalogue(monkeypatch):
     result = engine.list_languages()
     assert result["languages"] == []
     assert result["providers_without_public_catalogue"] == ["gemini"]
+
+
+def test_language_detection_is_repeatable_for_same_input():
+    text = "Bonjour, je m'appelle Marie. Je suis heureuse de vous rencontrer aujourd'hui."
+    first = engine.detect_language(text)
+    second = engine.detect_language(text)
+    assert first == second
