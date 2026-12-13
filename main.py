@@ -46,6 +46,8 @@ from starlette.background import BackgroundTask
 
 from core.ai_planner import plan_blueprint
 from core.capabilities import capability_snapshot
+from core.evaluation import run_evaluations
+from core.platform_readiness import platform_readiness
 from core.mcp_server import TOOLS as MCP_TOOLS, handle_message as handle_mcp_message
 from core.jobs import JobStore
 from core.agent_approvals import AgentApprovalStore
@@ -88,7 +90,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -416,6 +418,42 @@ def capabilities(_: str = Depends(guard)) -> dict:
         research_configured=bool(configured_research_providers()),
         translation_configured=bool(configured_translation_providers()),
     )
+
+
+@app.get("/api/v1/platform/readiness")
+def platform_readiness_report(_: str = Depends(guard)) -> dict:
+    """Report proven platform capabilities and explicit deployment blockers."""
+    snapshot = capability_snapshot(
+        set(ENGINES),
+        research_configured=bool(configured_research_providers()),
+        translation_configured=bool(configured_translation_providers()),
+    )
+    return platform_readiness(
+        JOB_DISPATCH_MODE, JOB_STORE.queue_snapshot(),
+        int(snapshot.get("capability_count", 0)), evaluation_available=True,
+    )
+
+
+@app.post("/api/v1/evaluations/run")
+async def run_platform_evaluations(request: Request, _: str = Depends(guard)) -> JSONResponse:
+    """Run bounded offline acceptance checks without invoking paid providers."""
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Expected a JSON object.") from exc
+    if not isinstance(payload, dict) or set(payload) - {"checks"}:
+        raise HTTPException(status_code=422, detail="Only the optional checks array is accepted.")
+    checks = payload.get("checks")
+    if checks is not None and (
+        not isinstance(checks, list) or not checks or len(checks) > 10
+        or any(not isinstance(item, str) or len(item) > 80 for item in checks)
+    ):
+        raise HTTPException(status_code=422, detail="checks must contain 1-10 registered check names.")
+    try:
+        result = run_evaluations(checks)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(status_code=200 if result["status"] == "passed" else 503, content=result)
 
 
 @app.get("/api/v1/engines")
