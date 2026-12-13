@@ -32,7 +32,9 @@ class DesignEngine:
             summary = {"count": 0, "sum": 0, "mean": 0}
         else:
             labels, series = self._resolve_series(data)
-            summary = MathEngine.summarize(series)
+            if len(series) > 200:
+            raise ValidationError("Design charts are limited to 200 data points.")
+        summary = MathEngine.summarize(series)
 
         width = int(palette["width"])
         height = int(palette["height"])
@@ -174,6 +176,8 @@ class DesignEngine:
         bottom: int,
         palette: Dict[str, Any],
     ) -> None:
+        if any(value < 0 for value in series):
+            raise ValidationError("Pie charts cannot contain negative values")
         total = sum(series)
         if total <= 0:
             raise ValidationError("Pie chart requires at least one positive value")
