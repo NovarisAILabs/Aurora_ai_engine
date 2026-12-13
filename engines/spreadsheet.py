@@ -40,7 +40,14 @@ class SpreadsheetEngine:
         wb = Workbook()
         ws = wb.active
         ws.title = "Data"
-        self._style_sheet(ws, title, rows, value_key, category_key, summary, palette)
+        ws.sheet_view.showGridLines = False
+        ws.freeze_panes = "A3"
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 0
+        ws.page_setup.orientation = "landscape"
+        ws.print_title_rows = "1:2"
+        self._style_sheet(ws, title, rows, value_key, category_key, summary, palette, data.get("notes"))
 
         if data.get("formulas"):
             self._add_summary_sheet(wb, data["formulas"], palette)
@@ -98,6 +105,7 @@ class SpreadsheetEngine:
         category_key: str,
         summary: Dict[str, float],
         palette: Dict[str, str],
+        notes: str | None = None,
     ) -> None:
         primary = palette["primary"].lstrip("#")
         accent = palette["accent"].lstrip("#")
@@ -127,6 +135,7 @@ class SpreadsheetEngine:
                     ws.cell(row=idx, column=col).fill = PatternFill("solid", fgColor=accent)
 
         last_data_row = 2 + len(rows)
+        ws.auto_filter.ref = f"A2:B{last_data_row}"
         total_row = last_data_row + 1
         total_label = ws.cell(row=total_row, column=1, value="TOTAL")
         total_label.font = Font(bold=True)
@@ -141,8 +150,15 @@ class SpreadsheetEngine:
         mean_cell.value = f"=AVERAGE(B3:B{last_data_row})"
         mean_cell.font = Font(bold=True)
 
-        ws.column_dimensions["A"].width = 28
-        ws.column_dimensions["B"].width = 16
+        ws.column_dimensions["A"].width = min(42, max(18, max(len(str(row.get(category_key, ""))) for row in rows) + 4))
+        ws.column_dimensions["B"].width = 18
+        if notes:
+            note_row = mean_row + 2
+            ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=2)
+            note = ws.cell(row=note_row, column=1, value=self._safe_cell_text(str(notes)[:800]))
+            note.font = Font(italic=True, color="9C6500", size=10)
+            note.alignment = Alignment(wrap_text=True, vertical="top")
+            ws.row_dimensions[note_row].height = 42
 
     def _add_summary_sheet(self, wb: Workbook, formulas: Dict[str, str], palette: Dict[str, str]) -> None:
         ws = wb.create_sheet("Summary")
