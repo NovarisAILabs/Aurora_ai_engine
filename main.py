@@ -270,6 +270,7 @@ def _render_artifact(
     }
     if provider:
         headers["X-Aurora-Provider"] = provider
+    headers["X-Aurora-Artifact-Status"] = "placeholder" if engine_type == "image" and provider == "local-fallback" else "generated"
 
     return FileResponse(
         path=final_path,

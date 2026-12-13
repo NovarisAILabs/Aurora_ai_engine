@@ -53,6 +53,113 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 PROVIDERS = ("groq", "gemini", "pollinations")
 
 
+def _local_code_blueprint(user_prompt: str) -> dict:
+    """Return a reviewable local starter when all hosted planning providers fail."""
+    school = any(word in user_prompt.lower() for word in ("school", "student", "teacher", "attendance", "grade"))
+    if school:
+        title = "School Management Starter"
+        app_source = '''"""School management starter using only the Python standard library."""
+import argparse
+import sqlite3
+from pathlib import Path
+
+DB_PATH = Path(__file__).with_name("school.db")
+
+def connect():
+    db = sqlite3.connect(DB_PATH)
+    db.execute("PRAGMA foreign_keys = ON")
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS students(id INTEGER PRIMARY KEY, name TEXT NOT NULL, class_name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS teachers(id INTEGER PRIMARY KEY, name TEXT NOT NULL, subject TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS subjects(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    CREATE TABLE IF NOT EXISTS attendance(id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id), day TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('present','absent','late')));
+    CREATE TABLE IF NOT EXISTS grades(id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id), subject_id INTEGER NOT NULL REFERENCES subjects(id), score REAL NOT NULL CHECK(score >= 0 AND score <= 100));
+    """)
+    return db
+
+def add_student(name, class_name):
+    if not name.strip() or not class_name.strip(): raise ValueError("Name and class are required")
+    with connect() as db: db.execute("INSERT INTO students(name,class_name) VALUES (?,?)", (name.strip(), class_name.strip()))
+
+def add_teacher(name, subject):
+    if not name.strip() or not subject.strip(): raise ValueError("Name and subject are required")
+    with connect() as db: db.execute("INSERT INTO teachers(name,subject) VALUES (?,?)", (name.strip(), subject.strip()))
+
+def add_subject(name):
+    if not name.strip(): raise ValueError("Subject name is required")
+    with connect() as db: db.execute("INSERT INTO subjects(name) VALUES (?)", (name.strip(),))
+
+def record_attendance(student_id, day, status):
+    if status not in {"present", "absent", "late"}: raise ValueError("Status must be present, absent or late")
+    with connect() as db: db.execute("INSERT INTO attendance(student_id,day,status) VALUES (?,?,?)", (student_id, day, status))
+
+def record_grade(student_id, subject_id, score):
+    score = float(score)
+    if not 0 <= score <= 100: raise ValueError("Score must be between 0 and 100")
+    with connect() as db: db.execute("INSERT INTO grades(student_id,subject_id,score) VALUES (?,?,?)", (student_id, subject_id, score))
+
+def report():
+    with connect() as db:
+        return {
+            "students": db.execute("SELECT COUNT(*) FROM students").fetchone()[0],
+            "teachers": db.execute("SELECT COUNT(*) FROM teachers").fetchone()[0],
+            "subjects": db.execute("SELECT COUNT(*) FROM subjects").fetchone()[0],
+            "attendance_records": db.execute("SELECT COUNT(*) FROM attendance").fetchone()[0],
+            "average_score": db.execute("SELECT ROUND(AVG(score),2) FROM grades").fetchone()[0] or 0,
+        }
+
+def main():
+    parser = argparse.ArgumentParser(description="School records starter")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for command, fields in {"student":("name","class_name"),"teacher":("name","subject"),"subject":("name",)}.items():
+        item = sub.add_parser(command)
+        for field in fields: item.add_argument(field)
+    sub.add_parser("report")
+    args = parser.parse_args()
+    if args.command == "student": add_student(args.name,args.class_name)
+    elif args.command == "teacher": add_teacher(args.name,args.subject)
+    elif args.command == "subject": add_subject(args.name)
+    else: print(report())
+
+if __name__ == "__main__": main()
+'''
+        test_source = '''import tempfile
+import unittest
+from pathlib import Path
+import app
+
+class SchoolAppTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        app.DB_PATH = Path(self.tmp.name) / "test.db"
+    def tearDown(self): self.tmp.cleanup()
+    def test_add_student_and_report(self):
+        app.add_student("Ada", "JSS 1")
+        self.assertEqual(app.report()["students"], 1)
+    def test_grade_validation(self):
+        with self.assertRaises(ValueError): app.record_grade(1, 1, 120)
+    def test_attendance_validation(self):
+        with self.assertRaises(ValueError): app.record_attendance(1, "2026-01-01", "unknown")
+
+if __name__ == "__main__": unittest.main()
+'''
+        files = [
+            {"path": "app.py", "content": app_source},
+            {"path": "tests/test_app.py", "content": test_source},
+            {"path": "requirements.txt", "content": "# Python standard library only\n"},
+        ]
+        readme = ("# School Management Starter\n\nA standard-library Python + SQLite starter for student, teacher, subject, attendance, grade and summary-report records.\n\n"
+                  "## Run\n\n1. Use Python 3.10 or newer.\n2. Run: python app.py report\n3. Add records with: python app.py student \"Ada\" \"JSS 1\"; python app.py teacher \"Mr Obi\" \"Mathematics\"; python app.py subject \"Mathematics\".\n"
+                  "4. Run tests with: python -m unittest discover -s tests\n\n"
+                  "This is a starter scaffold, not a hosted school information system. Review and extend it before real deployment.\n")
+    else:
+        title = "Python Project Starter"
+        files = [{"path":"app.py","content":'"""Starter application generated while hosted planning providers are unavailable."""\n\ndef main():\n    print("Project starter. Describe the required modules and extend this entry point.")\n\nif __name__ == "__main__":\n    main()\n'}]
+        readme = "# Python Project Starter\n\nA minimal Python starter scaffold. Extend it to match the requested requirements.\n"
+    return {"engine_type":"code","title":title,"data":{"files":files,"readme":readme},
+            "planning_provider":"local-template","planning_fallback":True}
+
+
 def plan_blueprint(engine_type: str, user_prompt: str) -> dict | None:
     """Return an engine blueprint dict, or None if every provider fails."""
     if engine_type == "image":
@@ -92,6 +199,10 @@ def plan_blueprint(engine_type: str, user_prompt: str) -> dict | None:
         parsed["engine_type"] = engine_type
         parsed["title"] = str(parsed.get("title") or user_prompt[:120])[:200]
         return parsed
+
+    if engine_type == "code":
+        logger.warning("Hosted planners unavailable; using deterministic local code starter")
+        return _local_code_blueprint(user_prompt)
 
     logger.error("All AI providers failed validation for engine_type=%r", engine_type)
     return None

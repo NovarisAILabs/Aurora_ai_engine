@@ -158,6 +158,7 @@
         const match = disp.match(/filename="?([^"]+)"?/);
         const filename = match ? match[1] : `aurora_${currentEngine}_output`;
         const provider = res.headers.get("X-Aurora-Provider");
+        const artifactStatus = res.headers.get("X-Aurora-Artifact-Status") || "generated";
 
         let preview = "";
         if (blob.type.startsWith("image/")) {
@@ -165,11 +166,12 @@
         } else if (blob.type.startsWith("video/")) {
           preview = `<video src="${url}" controls class="preview-vid"></video>`;
         }
-        const note = provider === "local-fallback"
-          ? `<div class="note">⚠️ No AI image provider responded, so this is a placeholder. Set <code>HF_TOKEN</code> on the server or try again later.</div>`
-          : provider ? `<div class="note" style="color:#94a3b8">Generated via ${esc(provider)}</div>` : "";
-
-        statusMsg.innerHTML = `✅ <b>${esc(filename)}</b> is ready!${preview}${note}<br><a href="${url}" download="${esc(filename)}" class="dl-btn">⬇️ Download File</a>`;
+        if (artifactStatus === "placeholder" || provider === "local-fallback") {
+          statusMsg.innerHTML = `⚠️ <b>Image generation unavailable</b>. AURORA could not reach an image provider, so this file is only a labelled placeholder—not your requested AI image.${preview}<div class="note">Try again later or configure a working image provider on the server. No paid provider was enabled automatically.</div><br><a href="${url}" download="${esc(filename)}" class="dl-btn">⬇️ Download Placeholder</a>`;
+        } else {
+          const note = provider ? `<div class="note" style="color:#94a3b8">Generated via ${esc(provider)}</div>` : "";
+          statusMsg.innerHTML = `✅ <b>${esc(filename)}</b> is ready!${preview}${note}<br><a href="${url}" download="${esc(filename)}" class="dl-btn">⬇️ Download File</a>`;
+        }
       } catch (e) {
         const msg = e.name === "AbortError" ? "Timed out after 6 minutes." : e.message;
         statusMsg.innerHTML = `❌ Request failed: ${esc(msg)}`;
