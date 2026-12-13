@@ -152,7 +152,7 @@ Both clients expose structured creation, smart creation, job submission/status/c
 
 `POST /api/v1/translate/detect` identifies the likely source language without requiring a translation API key. `POST /api/v1/translate/batch` accepts up to 50 text segments. `POST /api/v1/translate/document` turns translated text into a DOCX or PDF file and can optionally include the original text.
 
-Configure `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, `LIBRETRANSLATE_URL` (and optional `LIBRETRANSLATE_API_KEY`), or `AZURE_TRANSLATOR_KEY` (optionally `AZURE_TRANSLATOR_REGION`). Text is sent only to providers the operator explicitly configures.
+Configure `GROQ_API_KEY` or `GEMINI_API_KEY` (existing planner keys also enable model-based translation), `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, `LIBRETRANSLATE_URL` (and optional `LIBRETRANSLATE_API_KEY`), or `AZURE_TRANSLATOR_KEY` (optionally `AZURE_TRANSLATOR_REGION`). Text is sent only to providers the operator explicitly configures.
 
 ## Additional service endpoints
 
