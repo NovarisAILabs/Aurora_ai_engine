@@ -1,0 +1,27 @@
+name: AURORA Live Engine Smoke Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: AURORA service base URL
+        required: false
+        default: https://aurora-ai-engine.onrender.com
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  live-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run non-paid live generation checks
+        env:
+          AURORA_BASE_URL: ${{ inputs.base_url }}
+        run: python scripts/live_smoke.py --base-url "$AURORA_BASE_URL" --timeout 900
