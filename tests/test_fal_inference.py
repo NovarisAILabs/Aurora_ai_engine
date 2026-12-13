@@ -24,7 +24,7 @@ class FakeResponse:
 def test_fal_provider_is_disabled_without_key(monkeypatch):
     monkeypatch.delenv("FAL_API_KEY", raising=False)
     monkeypatch.delenv("FAL_KEY", raising=False)
-    assert generate_media("fal-ai/flux/schnell", {"prompt": "test"}, "image") is None
+    assert generate_media("fal-ai/flux-1/schnell", {"prompt": "test"}, "image") is None
 
 
 def test_fal_rejects_untrusted_queue_url(monkeypatch):
@@ -38,7 +38,7 @@ def test_fal_rejects_untrusted_queue_url(monkeypatch):
 
     monkeypatch.setattr("core.fal_inference.requests.post", fake_post)
     with pytest.raises(FalInferenceError, match="unexpected URL"):
-        generate_media("fal-ai/flux/schnell", {"prompt": "test"}, "image")
+        generate_media("fal-ai/flux-1/schnell", {"prompt": "test"}, "image")
 
 
 def test_fal_queue_downloads_image_result(monkeypatch):
@@ -46,7 +46,7 @@ def test_fal_queue_downloads_image_result(monkeypatch):
     media_bytes = b"x" * 700
 
     def fake_post(*args, **kwargs):
-        assert args[0] == "https://queue.fal.run/fal-ai/flux/schnell"
+        assert args[0] == "https://queue.fal.run/fal-ai/flux-1/schnell"
         assert kwargs["headers"]["Authorization"] == "Key test-key"
         return FakeResponse(payload={
             "status_url": "https://queue.fal.run/fal-ai/flux/requests/id/status",
@@ -65,10 +65,50 @@ def test_fal_queue_downloads_image_result(monkeypatch):
 
     monkeypatch.setattr("core.fal_inference.requests.post", fake_post)
     monkeypatch.setattr("core.fal_inference.requests.get", fake_get)
-    assert generate_media("fal-ai/flux/schnell", {"prompt": "test"}, "image") == media_bytes
+    assert generate_media("fal-ai/flux-1/schnell", {"prompt": "test"}, "image") == media_bytes
 
 
 def test_fal_rejects_invalid_model_identifier(monkeypatch):
     monkeypatch.setenv("FAL_API_KEY", "test-key")
     with pytest.raises(FalInferenceError, match="valid fal model ID"):
         generate_media("../untrusted/model", {"prompt": "test"}, "image")
+
+
+
+def test_fal_rejects_untrusted_media_host(monkeypatch):
+    monkeypatch.setenv("FAL_API_KEY", "test-key")
+
+    def fake_post(*args, **kwargs):
+        return FakeResponse(payload={
+            "status_url": "https://queue.fal.run/model/requests/id/status",
+            "response_url": "https://queue.fal.run/model/requests/id",
+        })
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/status"):
+            return FakeResponse(payload={"status": "COMPLETED"})
+        if url.endswith("/requests/id"):
+            return FakeResponse(payload={"images": [{"url": "https://attacker.invalid/image.png"}]})
+        raise AssertionError("Untrusted media host must not be fetched")
+
+    monkeypatch.setattr("core.fal_inference.requests.post", fake_post)
+    monkeypatch.setattr("core.fal_inference.requests.get", fake_get)
+    with pytest.raises(FalInferenceError, match="unsupported media URL"):
+        generate_media("fal-ai/flux-1/schnell", {"prompt": "test"}, "image")
+
+
+def test_fal_handles_failed_queue_state(monkeypatch):
+    monkeypatch.setenv("FAL_API_KEY", "test-key")
+    monkeypatch.setattr(
+        "core.fal_inference.requests.post",
+        lambda *args, **kwargs: FakeResponse(payload={
+            "status_url": "https://queue.fal.run/model/requests/id/status",
+            "response_url": "https://queue.fal.run/model/requests/id",
+        }),
+    )
+    monkeypatch.setattr(
+        "core.fal_inference.requests.get",
+        lambda *args, **kwargs: FakeResponse(payload={"status": "FAILED"}),
+    )
+    with pytest.raises(FalInferenceError, match="did not complete"):
+        generate_media("fal-ai/flux-1/schnell", {"prompt": "test"}, "image")
