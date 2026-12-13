@@ -1,0 +1,54 @@
+name: AURORA Production Monitor
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: AURORA production service URL
+        required: false
+        default: https://aurora-ai-engine.onrender.com
+        type: string
+  schedule:
+    - cron: "17,47 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurora-production-monitor
+  cancel-in-progress: true
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check production health, readiness, and runtime telemetry
+        env:
+          AURORA_BASE_URL: ${{ inputs.base_url || 'https://aurora-ai-engine.onrender.com' }}
+        run: python scripts/production_monitor.py --timeout 20 --retries 2
+      - name: Add monitor result to job summary
+        if: always()
+        run: |
+          if [[ -f artifacts/production-monitor.json ]]; then
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("artifacts/production-monitor.json").read_text())
+          print("## AURORA production monitor", file=open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a"))
+          print(f"**Status:** {report['status']}", file=open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a"))
+          for name, check in report["checks"].items():
+              print(f"- {'PASS' if check.get('ok') else 'FAIL'} — {name}", file=open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a"))
+          PY
+          fi
+      - name: Upload production monitor report
+        if: always() && hashFiles('artifacts/production-monitor.json') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: aurora-production-monitor
+          path: artifacts/production-monitor.json
+          retention-days: 14
