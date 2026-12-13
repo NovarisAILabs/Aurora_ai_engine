@@ -147,9 +147,15 @@ class DocumentEngine:
             pdf.set_font("helvetica", style="B", size=13)
             self._pdf_multi_cell(pdf, 8, str(section["heading"]))
             pdf.set_text_color(0, 0, 0)
-            visual_spec = image_spec_for(section)
-            if visual_spec:
-                visual_path = build_image_asset(visual_spec, str(section["heading"]), 1200, 800, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
+            visual_specs = normalize_image_specs(section.get("images") or image_spec_for(section))
+            for image_index, visual_spec in enumerate(visual_specs, start=1):
+                visual_path = build_image_asset(
+                    visual_spec,
+                    f"{section['heading']}_{image_index}",
+                    1200,
+                    800,
+                    allow_paid_inference=bool(data.get("allow_paid_inference", False)),
+                )
                 try:
                     pdf.image(str(visual_path), x=pdf.l_margin, w=pdf.w - pdf.l_margin - pdf.r_margin)
                     caption = image_caption(visual_spec)
