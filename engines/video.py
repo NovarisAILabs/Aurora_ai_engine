@@ -192,6 +192,9 @@ class VideoEngine:
         if not token or not model:
             log.warning("fal video selected without FAL_API_KEY or AURORA_FAL_VIDEO_MODEL; using local slideshow.")
             return None
+        if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"} or not data.get("allow_paid_inference"):
+            log.info("fal video skipped because paid inference was not explicitly approved.")
+            return None
         scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
         prompt = str(data.get("prompt") or " ".join(
             str(scene.get("prompt") or scene.get("text") or "")
