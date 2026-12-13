@@ -115,6 +115,7 @@ EXPOSED_HEADERS = [
     "X-Aurora-Duration-Ms",
     "X-Aurora-File-Size-Bytes",
     "X-Aurora-Provider",
+    "X-Aurora-Artifact-Status",
     "X-Request-ID",
 ]
 
