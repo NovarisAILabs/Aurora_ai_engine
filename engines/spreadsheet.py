@@ -115,7 +115,7 @@ class SpreadsheetEngine:
             size=14, bold=True, color=palette["primary"].lstrip("#")
         )
         for idx, (name, expression) in enumerate(formulas.items(), start=3):
-            ws.cell(row=idx, column=1, value=name).font = Font(bold=True)
+            ws.cell(row=idx, column=1, value=SpreadsheetEngine._safe_cell_text(name)).font = Font(bold=True)
             try:
                 ws.cell(row=idx, column=2, value=MathEngine.evaluate_formula(str(expression)))
             except Exception:
