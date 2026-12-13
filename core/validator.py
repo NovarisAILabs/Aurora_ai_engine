@@ -34,8 +34,12 @@ class Validator:
             head = handle.read(8)
         ext = expected_ext.lower()
         if ext in (".xlsx", ".pptx", ".docx"):
-            # OOXML containers are ZIP files starting with PK\x03\x04
-            return head[:4] == b"PK\x03\x04"
+            try:
+                with zipfile.ZipFile(path, "r") as archive:
+                    names = set(archive.namelist())
+                    return "[Content_Types].xml" in names and archive.testzip() is None
+            except (OSError, zipfile.BadZipFile):
+                return False
         if ext == ".png":
             return head == b"\x89PNG\r\n\x1a\n"
         if ext == ".pdf":
