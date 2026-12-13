@@ -39,8 +39,8 @@ Hugging Face Inference Providers can route to many models, but current free acco
 
 AURORA also supports remote image and video inference through fal's asynchronous queue API. This keeps model execution off the AURORA API host: AURORA submits a prompt, waits for the queued job, retrieves the generated media, validates it, and passes it into the existing artifact pipeline.
 
-- Image provider name: `fal`; default endpoint: `fal-ai/flux/schnell`.
-- Video provider name: `fal`; set `AURORA_FAL_VIDEO_MODEL` to a video endpoint available to the fal account, then set `AURORA_VIDEO_PROVIDER=fal`.
+- Image provider name: `fal`; default endpoint: `fal-ai/flux-1/schnell`.
+- Video provider name: `fal`; default endpoint: `fal-ai/wan/v2.7/text-to-video` (override with `AURORA_FAL_VIDEO_MODEL`), then set `AURORA_VIDEO_PROVIDER=fal`.
 - Authentication: `FAL_API_KEY` (or `FAL_KEY`).
 - Optional wait limits: `AURORA_FAL_IMAGE_TIMEOUT` and `AURORA_FAL_VIDEO_TIMEOUT`.
 - The queue adapter validates the queue host and returned media host, checks MIME types, and enforces bounded image/video download sizes.
