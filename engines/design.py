@@ -33,8 +33,8 @@ class DesignEngine:
         else:
             labels, series = self._resolve_series(data)
             if len(series) > 200:
-            raise ValidationError("Design charts are limited to 200 data points.")
-        summary = MathEngine.summarize(series)
+                raise ValidationError("Design charts are limited to 200 data points.")
+            summary = MathEngine.summarize(series)
 
         width = int(palette["width"])
         height = int(palette["height"])
