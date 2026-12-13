@@ -177,3 +177,12 @@ class SpeechRequest(BaseModel):
     text: str = Field(min_length=1, max_length=5000)
     voice: str = Field(default="en-US-AriaNeural", min_length=3, max_length=80)
     rate: str = Field(default="+0%", pattern=r"^[+-]?(?:[0-9]|[1-9][0-9]|100)%$")
+
+
+class TranslationDocumentRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+    target_language: str = Field(min_length=2, max_length=12)
+    source_language: str = Field(default="auto", min_length=2, max_length=12)
+    title: str = Field(default="Translated document", min_length=1, max_length=160)
+    document_format: Literal["docx", "pdf"] = "docx"
+    include_original: bool = False
