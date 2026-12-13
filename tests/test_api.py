@@ -233,7 +233,7 @@ def test_math_summary_and_safe_formula_endpoints():
 
 
 def test_release_version_is_current():
-    assert client.get("/health").json()["version"] == "1.7.2"
+    assert client.get("/health").json()["version"] == "1.8.0"
 
 
 def test_provider_registry_is_exposed_without_secrets(monkeypatch):
@@ -516,3 +516,43 @@ def test_translate_file_rejects_unsupported_extensions():
     )
     assert response.status_code == 422
     assert "supported translation uploads" in response.json()["detail"].lower()
+
+
+def test_mcp_manifest_discovery():
+    response = client.get("/.well-known/mcp.json")
+    assert response.status_code == 200
+    assert response.json()["endpoint"] == "/mcp"
+    assert "2025-03-26" in response.json()["protocol_versions"]
+
+
+def test_mcp_initialize_and_tools_list():
+    initialized = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
+    })
+    assert initialized.status_code == 200
+    assert initialized.json()["result"]["serverInfo"]["version"] == "1.8.0"
+    listed = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert listed.status_code == 200
+    names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    assert {"aurora.capabilities", "aurora.translation.translate", "aurora.math.evaluate", "aurora.agents.plan"} <= names
+
+
+def test_mcp_tools_call_executes_safe_math_tool():
+    response = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "aurora.math.evaluate", "arguments": {"expression": "(12 + 8) / 4"}},
+    })
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert "5" in result["content"][0]["text"]
+
+
+def test_mcp_unknown_tool_returns_tool_error_not_server_crash():
+    response = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "aurora.run_shell", "arguments": {}},
+    })
+    assert response.status_code == 200
+    assert response.json()["result"]["isError"] is True
