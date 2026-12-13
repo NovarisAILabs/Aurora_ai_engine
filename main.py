@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hmac
 import importlib
+import json
 import logging
 import os
 import shutil
@@ -136,6 +137,13 @@ class SmartRequest(BaseModel):
     engine_type: EngineType
     prompt: str = Field(min_length=1, max_length=2000)
     theme: Dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def enforce_payload_limit(self):
+        size = len(json.dumps(self.model_dump(mode="json"), ensure_ascii=False).encode("utf-8"))
+        if size > 1_800_000:
+            raise ValueError("Smart-create payload exceeds the 1.8 MB limit.")
+        return self
 
 
 @app.middleware("http")
