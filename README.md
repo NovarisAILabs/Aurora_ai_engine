@@ -48,7 +48,7 @@ Natural-language prompts in the studio use `/api/v1/smart-create` and the multi-
 ### Shared visual assets
 
 All artifact engines can now include generated visuals where supported:
-- Documents: add an `image` or `image_prompt` field to a section; optional `caption`.
+- Documents: add an `image` or `image_prompt` field, or an `images` list, to a section; optional per-image `caption` works in both DOCX and PDF exports.
 - Presentations: add an `image` or `image_prompt` field to a slide; optional `caption`.
 - Spreadsheets: add an `images` list with `prompt` and a worksheet `cell` (for example `D2`).
 - Graphic design: add `image_prompt` (or `background_image`) to create a generated image background; `kind` accepts `poster` and `cover`.
