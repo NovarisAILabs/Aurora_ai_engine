@@ -50,18 +50,31 @@ class SpreadsheetEngine:
             self._add_chart(ws, chart_spec, palette)
 
         visual_paths = []
-        for idx, visual_spec in enumerate(normalize_image_specs(data.get("images"))):
-            visual_path = build_image_asset(visual_spec, f"{title}_visual_{idx + 1}", 640, 360, seed=200 + idx, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
-            visual_paths.append(visual_path)
-            visual = XLImage(str(visual_path))
-            visual.width = min(480, visual.width)
-            visual.height = min(270, visual.height)
-            anchor = visual_spec.get("cell", visual_spec.get("anchor", f"D{2 + idx * 20}")) if isinstance(visual_spec, dict) else f"D{2 + idx * 20}"
-            ws.add_image(visual, str(anchor))
-
-        path = Validator.temp_path(self.extension)
         try:
-            wb.save(path)
+            for idx, visual_spec in enumerate(normalize_image_specs(data.get("images"))):
+                visual_path = build_image_asset(visual_spec, f"{title}_visual_{idx + 1}", 640, 360, seed=200 + idx, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
+                visual_paths.append(visual_path)
+                visual = XLImage(str(visual_path))
+                visual.width = min(480, visual.width)
+                visual.height = min(270, visual.height)
+                anchor = visual_spec.get("cell", visual_spec.get("anchor", f"D{2 + idx * 20}")) if isinstance(visual_spec, dict) else f"D{2 + idx * 20}"
+                if not isinstance(anchor, str):
+                    raise ValidationError("Spreadsheet image anchors must be Excel cell references such as 'D2'.")
+                try:
+                    from openpyxl.utils.cell import coordinate_to_tuple
+                    row_index, column_index = coordinate_to_tuple(anchor.upper())
+                    if row_index < 1 or column_index < 1 or row_index > 1048576 or column_index > 16384:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    raise ValidationError(f"Invalid spreadsheet image anchor: {anchor!r}. Use a cell such as 'D2'.") from None
+                ws.add_image(visual, anchor.upper())
+
+            path = Validator.temp_path(self.extension)
+            try:
+                wb.save(path)
+            except Exception:
+                Validator.clean_temp_files(path)
+                raise
         finally:
             for visual_path in visual_paths:
                 visual_path.unlink(missing_ok=True)
@@ -106,7 +119,9 @@ class SpreadsheetEngine:
 
         for idx, row in enumerate(rows, start=3):
             ws.cell(row=idx, column=1, value=self._safe_cell_text(row.get(category_key, "Unspecified")))
-            ws.cell(row=idx, column=2, value=row.get(value_key))
+            # Values are normally numeric, but malformed/imported text must never
+            # become an executable formula when the workbook is opened.
+            ws.cell(row=idx, column=2, value=self._safe_cell_text(row.get(value_key)))
             if idx % 2 == 0:
                 for col in (1, 2):
                     ws.cell(row=idx, column=col).fill = PatternFill("solid", fgColor=accent)
