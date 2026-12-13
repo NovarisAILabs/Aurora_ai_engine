@@ -143,7 +143,7 @@ Set `AURORA_TENANT_RATE_LIMIT` to tune the per-tenant request limit. The existin
 - Python: `sdks/python/aurora_creation_engine`
 - Node.js 18+: `sdks/javascript/index.js`
 
-Both clients expose structured creation, smart creation, job submission/status/cancellation/download, capability/provider discovery, tenant usage and research search. Keep the API base URL configurable.
+Both clients expose structured and smart creation, job submission/status/cancellation/download, capability/provider discovery, tenant usage, research and research-pack creation, translation (including file upload), education, support retrieval, business KPI analysis, bounded agent planning and speech synthesis. Keep the API base URL configurable.
 
 
 ## Translation and language detection
