@@ -42,7 +42,12 @@ def test_readiness_degrades_when_required_engine_is_missing(monkeypatch):
 
 
 def test_ui_is_served():
-    assert "AURORA" in client.get("/").text
+    page = client.get("/").text
+    assert "AURORA" in page
+    assert "viewport-fit=cover" in page
+    assert "prefers-reduced-motion" in page
+    assert "min-height: 44px" in page
+    assert "pagehide" in page
 
 
 def test_unknown_engine_is_rejected():
