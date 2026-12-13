@@ -201,3 +201,22 @@ def test_runtime_metrics_endpoint_exposes_bounded_aggregate_data():
     assert all(route.startswith("/") or route == "_other" for route in body["routes"])
     assert all(isinstance(item["requests"], int) for item in body["routes"].values())
     assert "query" not in response.text.lower()
+
+
+def test_global_build_admission_rejects_over_capacity_without_running_engine(monkeypatch):
+    class BusySlot:
+        def acquire(self, timeout=None):
+            return False
+
+    called = []
+    monkeypatch.setattr(main, "BUILD_SLOT", BusySlot())
+    monkeypatch.setattr(main, "_render_artifact", lambda *args, **kwargs: called.append(True))
+    response = client.post("/api/v1/create", json={
+        "engine_type": "design",
+        "title": "Capacity check",
+        "data": {"kind": "banner", "message": "Hello"},
+    })
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "10"
+    assert "build capacity" in response.json()["detail"].lower()
+    assert called == []
