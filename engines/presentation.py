@@ -21,6 +21,8 @@ class PresentationEngine:
     def build(self, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None) -> str:
         palette = {**THEME_DEFAULT, **(theme or {})}
         slides: List[Dict[str, Any]] = Validator.check_non_empty("data.slides", data.get("slides"))
+        if len(slides) > 100:
+            raise ValidationError("Presentations are limited to 100 content slides.")
 
         rows = data.get("stats_rows") or []
         stats = MathEngine.summarize(MathEngine.extract_numbers(rows, data.get("value_key", "value")))
@@ -62,7 +64,10 @@ class PresentationEngine:
 
         body = slide.placeholders[1].text_frame
         body.clear()
-        bullets: List[str] = [str(b) for b in spec.get("bullets", [])]
+        raw_bullets = spec.get("bullets", [])
+        if not isinstance(raw_bullets, list) or len(raw_bullets) > 100:
+            raise ValidationError("Slide bullets must be a list of at most 100 items.")
+        bullets: List[str] = [str(b) for b in raw_bullets]
         Validator.check_non_empty(f"bullets for slide '{heading}'", bullets)
         for idx, bullet in enumerate(bullets):
             paragraph = body.paragraphs[0] if idx == 0 else body.add_paragraph()
