@@ -206,7 +206,11 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 | `AURORA_POLLINATIONS_IMAGE_MODEL` | Image model ID; default `black-forest-labs/flux.1-schnell` |
 | `AURORA_IMAGE_QUALITY` | Pollinations image quality hint; default `high` |
 | `AURORA_LOCAL_IMAGE_MODEL` | Optional local Diffusers image model ID, e.g. `black-forest-labs/FLUX.1-schnell` |
-| `AURORA_VIDEO_PROVIDER` | `local` (default), `wan_diffusers`, `pollinations`, or `fal` |
+| `AURORA_VIDEO_PROVIDER` | Legacy single-provider override: `local`, `wan_diffusers`, `pollinations`, `fal`, or `huggingface_providers` |
+| `AURORA_VIDEO_PROVIDERS` | Ordered provider chain; default `fal,huggingface_providers,pollinations,local` |
+| `AURORA_HF_IMAGE_MODEL` / `AURORA_HF_VIDEO_MODEL` | Hugging Face Inference Providers model IDs |
+| `AURORA_HF_IMAGE_PROVIDER` / `AURORA_HF_VIDEO_PROVIDER` | Provider route (`auto` by default; may be set to a supported provider) |
+| `AURORA_HF_IMAGE_TIMEOUT` / `AURORA_HF_VIDEO_TIMEOUT` | Hugging Face client timeout in seconds |
 | `AURORA_WAN_MODEL` | Wan Diffusers model ID; default `Wan-AI/Wan2.1-T2V-1.3B-Diffusers` |
 | `AURORA_POLLINATIONS_VIDEO_MODEL` | Hosted video model ID; default `alibaba/wan-2.6` |
 | `AURORA_API_KEY` | If set, both creation endpoints require an `X-API-Key` header |
