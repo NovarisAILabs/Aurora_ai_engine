@@ -117,3 +117,13 @@ class AsyncCreationRequest(BaseModel):
 class ResearchSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
     max_results: int = Field(default=10, ge=1, le=20)
+
+
+class ResearchPackRequest(BaseModel):
+    """Build a source-grounded report, slide deck and workbook from one search."""
+
+    query: str = Field(min_length=1, max_length=500)
+    max_results: int = Field(default=8, ge=1, le=10)
+    document_format: Literal["docx", "pdf"] = "pdf"
+    include_presentation: bool = True
+    include_spreadsheet: bool = True
