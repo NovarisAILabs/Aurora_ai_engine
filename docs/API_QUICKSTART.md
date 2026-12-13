@@ -92,3 +92,53 @@ Treat non-2xx responses as failures. Common statuses include 401 for invalid API
 ## Capability status
 
 The capability catalogue distinguishes `available`, `partial`, and `planned`. Do not assume a planned capability is callable just because it appears in the catalogue. The catalogue is the source of truth for this deployment's exposed feature families.
+
+
+## Asynchronous creation jobs
+
+Long-running work can be submitted without holding the HTTP connection open:
+
+```http
+POST /api/v1/jobs
+Content-Type: application/json
+X-API-Key: YOUR_KEY
+
+{
+  "job_type": "artifact",
+  "mode": "smart",
+  "engine_type": "presentation",
+  "prompt": "Create a product launch deck with images and fade transitions"
+}
+```
+
+The response returns a `job_id` and status/download URLs. Poll `GET /api/v1/jobs/{job_id}`; when the state is `completed`, download using `GET /api/v1/jobs/{job_id}/download`. Queued jobs can be cancelled using `DELETE /api/v1/jobs/{job_id}`; running work cannot be force-stopped. Jobs are isolated by tenant and retained for 24 hours by default. Configure `AURORA_STATE_DIR` on persistent storage when job state must survive container restarts. Running jobs interrupted by a restart are marked failed; jobs still queued are resumed on startup. The current executor and SQLite store are process-local and are not a distributed multi-replica queue.
+
+A multi-engine job uses `job_type: "workflow"` and a `tasks` array with one to six standard workflow tasks.
+
+## Tenant API keys
+
+For multiple independent API clients, configure `AURORA_TENANT_API_KEYS_JSON` as a JSON object mapping tenant IDs to SHA-256 hashes of their API keys. The plaintext keys are distributed to clients separately and are never stored in this mapping. Example hash generation:
+
+```python
+import hashlib
+print(hashlib.sha256(b"replace-with-a-long-random-api-key").hexdigest())
+```
+
+Example environment value:
+
+```json
+{"client-a":"<64-character-sha256-hex>","client-b":"<64-character-sha256-hex>"}
+```
+
+Set `AURORA_TENANT_RATE_LIMIT` to tune the per-tenant request limit. The existing per-IP limiter remains active as an additional guard. Both limiters are in-process, so production multi-replica deployments should put a shared gateway or distributed rate limiter in front of the service.
+
+## Research source discovery
+
+`POST /api/v1/research/search` accepts `{"query":"...","max_results":10}`. Configure one or more of `TAVILY_API_KEY`, `BRAVE_SEARCH_API_KEY`, or `SERPAPI_API_KEY`. Results include the provider name, source title, URL, snippet, publication metadata when supplied, and provider score. Duplicate URLs are merged across providers. A result is not automatically fact-checked; verify original sources before relying on claims. If no search provider is configured, the endpoint returns HTTP 503 rather than fabricating results.
+
+## Client SDKs
+
+- Python: `sdks/python/aurora_creation_engine`
+- Node.js 18+: `sdks/javascript/index.js`
+
+Both clients expose structured creation, smart creation, job submission/status/cancellation/download, capability/provider discovery, tenant usage and research search. Keep the API base URL configurable.
