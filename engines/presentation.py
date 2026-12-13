@@ -11,6 +11,7 @@ from pptx.util import Inches, Pt
 
 from core.math_engine import MathEngine
 from core.validator import ValidationError, Validator
+from core.media_assets import build_image_asset, image_caption, image_spec_for
 
 THEME_DEFAULT = {"primary": "1F4E79", "accent": "2E9BD6", "font": "Calibri"}
 
@@ -74,6 +75,29 @@ class PresentationEngine:
             paragraph.text = bullet
             paragraph.font.size = Pt(18)
             paragraph.font.color.rgb = RGBColor.from_string("404040")
+
+        visual_spec = image_spec_for(spec)
+        if visual_spec:
+            visual_path = build_image_asset(visual_spec, heading, 1280, 720)
+            try:
+                body.left = Inches(0.7)
+                body.top = Inches(1.55)
+                body.width = Inches(5.7)
+                body.height = Inches(5.2)
+                slide.shapes.add_picture(
+                    str(visual_path), Inches(6.8), Inches(1.55),
+                    width=Inches(5.8), height=Inches(3.35)
+                )
+                caption = image_caption(visual_spec)
+                if caption:
+                    textbox = slide.shapes.add_textbox(Inches(6.85), Inches(5.05), Inches(5.6), Inches(0.55))
+                    textbox.text_frame.text = caption
+                    for paragraph in textbox.text_frame.paragraphs:
+                        paragraph.font.size = Pt(10)
+                source = getattr(visual_path, "name", "")
+                _ = source
+            finally:
+                visual_path.unlink(missing_ok=True)
 
         notes = str(spec.get("notes", ""))
         if notes:
