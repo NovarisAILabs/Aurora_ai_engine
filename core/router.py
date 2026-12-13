@@ -13,13 +13,13 @@ SUPPORTED = {"spreadsheet", "presentation", "document", "design", "video", "code
 
 
 def _clean(prompt: str) -> str:
-    return re.sub(r"\\s+", " ", str(prompt or "")).strip()[:2000]
+    return re.sub(r"\s+", " ", str(prompt or "")).strip()[:2000]
 
 
 def _subject(prompt: str) -> str:
     value = _clean(prompt)
-    value = re.sub(r"^(please\\s+)?(create|make|build|generate|design|prepare|write)\\s+", "", value, flags=re.I)
-    value = re.sub(r"^(a|an|the)\\s+", "", value, flags=re.I)
+    value = re.sub(r"^(please\s+)?(create|make|build|generate|design|prepare|write)\s+", "", value, flags=re.I)
+    value = re.sub(r"^(a|an|the)\s+", "", value, flags=re.I)
     return value[:120] or "AURORA project"
 
 
