@@ -16,7 +16,7 @@ from core.business_engine import analyze_metrics
 from core.agent_runtime import plan_agent_task
 
 PROTOCOL_VERSION = "2025-03-26"
-SERVER_INFO = {"name": "aurora-creation-engine", "version": "2.0.1"}
+SERVER_INFO = {"name": "aurora-creation-engine", "version": "2.1.0"}
 
 TOOLS: list[dict[str, Any]] = [
     {"name":"aurora.capabilities","description":"List live AURORA capability families and their honest availability status.","inputSchema":{"type":"object","properties":{},"additionalProperties":False}},
