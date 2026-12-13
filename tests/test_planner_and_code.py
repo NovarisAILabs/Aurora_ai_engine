@@ -88,3 +88,13 @@ def test_spreadsheet_formula_like_text_is_escaped(tmp_path):
     finally:
         import os
         os.unlink(path)
+
+
+def test_code_engine_rejects_invalid_python_without_running_it():
+    with pytest.raises(ValidationError, match="Python syntax"):
+        CodeAppEngine().build("Broken", {"files": [{"path": "app.py", "content": "def broken(:\n pass"}]})
+
+
+def test_code_engine_rejects_invalid_json():
+    with pytest.raises(ValidationError, match="Invalid JSON"):
+        CodeAppEngine().build("Broken", {"files": [{"path": "package.json", "content": "{bad json"}]})
