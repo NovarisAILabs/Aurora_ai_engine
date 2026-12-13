@@ -48,9 +48,9 @@ def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_
     calls = {}
 
     class FakeClient:
-        def __init__(self, space, token, verbose):
+        def __init__(self, space, hf_token, verbose):
             calls["space"] = space
-            calls["token"] = token
+            calls["token"] = hf_token
 
         def predict(self, *args, api_name):
             calls["args"] = args
