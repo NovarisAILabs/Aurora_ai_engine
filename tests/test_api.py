@@ -59,7 +59,8 @@ def test_engine_errors_are_json_not_plain_text(monkeypatch):
     monkeypatch.setattr(main.ENGINES["document"], "build", broken)
     res = client.post("/api/v1/create", json={"engine_type": "document", "title": "x"})
     assert res.status_code == 500
-    assert "kaboom" in res.json()["detail"]
+    assert "kaboom" not in res.json()["detail"]
+    assert res.json()["detail"] == "The selected engine could not complete this request."
 
 
 def test_api_key_is_enforced(monkeypatch):
@@ -68,3 +69,54 @@ def test_api_key_is_enforced(monkeypatch):
     assert client.post("/api/v1/create", json=payload).status_code == 401
     ok = client.post("/api/v1/create", json=payload, headers={"X-API-Key": "secret"})
     assert ok.status_code == 200, ok.text
+
+
+def test_code_app_roundtrip_returns_project_zip():
+    res = client.post("/api/v1/create", json={
+        "engine_type": "code",
+        "title": "Starter App",
+        "data": {"files": [
+            {"path": "index.html", "content": "<h1>Hello AURORA</h1>"},
+            {"path": "assets/app.css", "content": "body { margin: 0; }"},
+        ]},
+    })
+    assert res.status_code == 200, res.text
+    assert res.content[:4] == b"PK\x03\x04"
+    assert res.headers["content-type"].startswith("application/zip")
+
+
+def test_smart_create_uses_ai_planner(monkeypatch):
+    monkeypatch.setattr(main, "plan_blueprint", lambda engine, prompt: {
+        "title": "Planner Banner",
+        "data": {"kind": "banner", "message": "Planned by AURORA"},
+    })
+    res = client.post("/api/v1/smart-create", json={
+        "engine_type": "design",
+        "prompt": "Create a welcome banner",
+    })
+    assert res.status_code == 200, res.text
+    assert res.content[:4] == b"\x89PNG"
+
+
+
+def test_smart_create_video_uses_direct_prompt_when_planner_unavailable(monkeypatch):
+    from fastapi.responses import JSONResponse
+
+    monkeypatch.setattr(main, "plan_blueprint", lambda engine, prompt: None)
+    monkeypatch.setattr(
+        main,
+        "_render_artifact",
+        lambda engine, title, data, theme: JSONResponse({
+            "engine": engine, "title": title, "prompt": data.get("prompt")
+        }),
+    )
+    res = client.post("/api/v1/smart-create", json={
+        "engine_type": "video",
+        "prompt": "A cinematic sunrise over the ocean",
+    })
+    assert res.status_code == 200
+    assert res.json() == {
+        "engine": "video",
+        "title": "A cinematic sunrise over the ocean",
+        "prompt": "A cinematic sunrise over the ocean",
+    }

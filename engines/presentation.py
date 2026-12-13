@@ -11,6 +11,7 @@ from pptx.util import Inches, Pt
 
 from core.math_engine import MathEngine
 from core.validator import ValidationError, Validator
+from core.media_assets import build_image_asset, image_caption, image_spec_for
 
 THEME_DEFAULT = {"primary": "1F4E79", "accent": "2E9BD6", "font": "Calibri"}
 
@@ -21,6 +22,8 @@ class PresentationEngine:
     def build(self, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None) -> str:
         palette = {**THEME_DEFAULT, **(theme or {})}
         slides: List[Dict[str, Any]] = Validator.check_non_empty("data.slides", data.get("slides"))
+        if len(slides) > 100:
+            raise ValidationError("Presentations are limited to 100 content slides.")
 
         rows = data.get("stats_rows") or []
         stats = MathEngine.summarize(MathEngine.extract_numbers(rows, data.get("value_key", "value")))
@@ -62,13 +65,39 @@ class PresentationEngine:
 
         body = slide.placeholders[1].text_frame
         body.clear()
-        bullets: List[str] = [str(b) for b in spec.get("bullets", [])]
+        raw_bullets = spec.get("bullets", [])
+        if not isinstance(raw_bullets, list) or len(raw_bullets) > 100:
+            raise ValidationError("Slide bullets must be a list of at most 100 items.")
+        bullets: List[str] = [str(b) for b in raw_bullets]
         Validator.check_non_empty(f"bullets for slide '{heading}'", bullets)
         for idx, bullet in enumerate(bullets):
             paragraph = body.paragraphs[0] if idx == 0 else body.add_paragraph()
             paragraph.text = bullet
             paragraph.font.size = Pt(18)
             paragraph.font.color.rgb = RGBColor.from_string("404040")
+
+        visual_spec = image_spec_for(spec)
+        if visual_spec:
+            visual_path = build_image_asset(visual_spec, heading, 1280, 720, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
+            try:
+                body.left = Inches(0.7)
+                body.top = Inches(1.55)
+                body.width = Inches(5.7)
+                body.height = Inches(5.2)
+                slide.shapes.add_picture(
+                    str(visual_path), Inches(6.8), Inches(1.55),
+                    width=Inches(5.8), height=Inches(3.35)
+                )
+                caption = image_caption(visual_spec)
+                if caption:
+                    textbox = slide.shapes.add_textbox(Inches(6.85), Inches(5.05), Inches(5.6), Inches(0.55))
+                    textbox.text_frame.text = caption
+                    for paragraph in textbox.text_frame.paragraphs:
+                        paragraph.font.size = Pt(10)
+                source = getattr(visual_path, "name", "")
+                _ = source
+            finally:
+                visual_path.unlink(missing_ok=True)
 
         notes = str(spec.get("notes", ""))
         if notes:

@@ -4,12 +4,13 @@ Configuration (all optional, via environment variables):
 
     AURORA_OUTPUT_DIR         where files are staged before download (falls back to the
                               system temp dir if not writable)
-    AURORA_API_KEY            if set, POST /api/v1/create requires header ``X-API-Key``
+    AURORA_API_KEY            if set, both creation endpoints require header ``X-API-Key``
     AURORA_RATE_LIMIT         requests per minute per client IP (default 20, 0 = off)
     AURORA_CORS_ORIGINS       comma separated origins (default "*")
     AURORA_RETENTION_MINUTES  stale staged files are purged at startup (default 60)
     AURORA_IMAGE_PROVIDERS    provider order, e.g. "huggingface,pollinations"
     HF_TOKEN                  enables the Hugging Face FLUX image provider
+    FAL_API_KEY / FAL_KEY     enables optional hosted GPU image/video inference
     GROQ_API_KEY              enables the Groq planner provider
     GEMINI_API_KEY            enables the Gemini planner provider
     LOG_LEVEL                 default INFO
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import hmac
 import importlib
+import json
 import logging
 import os
 import shutil
@@ -32,7 +34,7 @@ from typing import Any, Dict
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from core.ai_planner import plan_blueprint
@@ -44,7 +46,7 @@ from core.runtime import (
     resolve_output_dir,
     safe_unlink,
 )
-from core.validator import ValidationError
+from core.validator import ValidationError, Validator
 from schemas import CreationRequest, EngineType
 
 logging.basicConfig(
@@ -54,7 +56,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 # --------------------------------------------------------------------------- engines
 # Engines are loaded one by one so a missing optional dependency (for example
@@ -69,7 +71,7 @@ ENGINE_SPECS: Dict[str, tuple] = {
     "code": ("engines.code_app", "CodeAppEngine"),
 }
 # How many builds of each kind may run at once (protects small free-tier servers).
-ENGINE_CONCURRENCY = {"video": 1, "image": 3, "code": 3}
+ENGINE_CONCURRENCY = {"video": 1, "image": 3, "code": 2, "document": 1}
 DEFAULT_CONCURRENCY = 6
 
 ENGINES: Dict[str, Any] = {}
@@ -136,12 +138,27 @@ class SmartRequest(BaseModel):
     engine_type: EngineType
     prompt: str = Field(min_length=1, max_length=2000)
     theme: Dict[str, Any] | None = None
+    allow_paid_inference: bool = False
+
+    @model_validator(mode="after")
+    def enforce_payload_limit(self):
+        size = len(json.dumps(self.model_dump(mode="json"), ensure_ascii=False).encode("utf-8"))
+        if size > 1_800_000:
+            raise ValueError("Smart-create payload exceeds the 1.8 MB limit.")
+        return self
 
 
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
     request.state.request_id = request_id
+    content_length = request.headers.get("content-length")
+    if request.method in {"POST", "PUT", "PATCH"} and content_length:
+        try:
+            if int(content_length) > 2_000_000:
+                return JSONResponse(status_code=413, content={"detail": "Request body exceeds the 2 MB limit.", "request_id": request_id})
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header.", "request_id": request_id})
     started = time.perf_counter()
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
@@ -163,15 +180,14 @@ async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
     log.exception("Unhandled error on %s [%s]", request.url.path, request_id)
     return JSONResponse(
         status_code=500,
-        content={"detail": f"Internal error: {type(exc).__name__}: {exc}", "request_id": request_id},
+        content={"detail": "An internal server error occurred.", "request_id": request_id},
         headers={"X-Request-ID": request_id},
     )
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    # Never trust a client-supplied X-Forwarded-For value here. If a deployment
+    # needs proxy-aware limits, configure trusted proxy handling at its ingress.
     return request.client.host if request.client else "unknown"
 
 
@@ -191,15 +207,17 @@ def guard(request: Request) -> None:
 
 
 def _render_artifact(
-    engine_type: str, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None
+    engine_type: str, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None,
+    allow_paid_inference: bool = False,
 ) -> FileResponse:
     """Shared build path used by both /create and /smart-create."""
+    data = {**data, "allow_paid_inference": bool(allow_paid_inference)}
     engine = ENGINES.get(engine_type)
     if engine is None:
         if engine_type in UNAVAILABLE:
             raise HTTPException(
                 status_code=503,
-                detail=f"Engine '{engine_type}' is unavailable on this server: {UNAVAILABLE[engine_type]}",
+                detail=f"Engine '{engine_type}' is unavailable on this server. Check server logs for details.",
             )
         raise HTTPException(status_code=400, detail=f"Unknown engine_type: {engine_type}")
 
@@ -216,6 +234,9 @@ def _render_artifact(
     final_path: Path | None = None
     try:
         temp_path = Path(engine.build(title, data, theme))
+        # Validate at the orchestration boundary as a final defence for every engine.
+        suffix = temp_path.suffix or engine.extension
+        Validator.verify_file(str(temp_path), suffix, min_size_bytes=64 if suffix == ".zip" else 512)
         # Derive the suffix from the actual artifact, not engine.extension, so a
         # multi-format engine (e.g. DOCX/PDF) never races on shared state.
         suffix = temp_path.suffix or engine.extension
@@ -232,7 +253,7 @@ def _render_artifact(
         log.exception("Engine '%s' failed", engine_type)
         safe_unlink(temp_path)
         safe_unlink(final_path)
-        raise HTTPException(status_code=500, detail=f"Engine error: {type(exc).__name__}: {exc}") from exc
+        raise HTTPException(status_code=500, detail="The selected engine could not complete this request.") from exc
     finally:
         slot.release()
 
@@ -266,13 +287,19 @@ def home() -> HTMLResponse:
 @app.get("/health")
 def health() -> dict:
     return {
-        "status": "ok" if ENGINES else "degraded",
+        "status": "ok" if all(name in ENGINES for name in ("spreadsheet", "presentation", "document", "design", "image", "video", "code")) else "degraded",
         "service": "AURORA Creation Engine",
         "version": VERSION,
         "engines": sorted(ENGINES.keys()),
-        "unavailable": UNAVAILABLE,
+        "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
         "auth_required": bool(API_KEY),
         "image_provider_hf": bool(os.getenv("HF_TOKEN")),
+        "image_provider_fal": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() in {"1", "true", "yes"}),
+        "image_provider_pollinations": bool(os.getenv("POLLINATIONS_API_KEY")),
+        "image_provider_local": bool(os.getenv("AURORA_LOCAL_IMAGE_MODEL")),
+        "video_provider": os.getenv("AURORA_VIDEO_PROVIDER", "local"),
+        "video_provider_fal_configured": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() in {"1", "true", "yes"} and os.getenv("AURORA_VIDEO_PROVIDER", "local").lower() == "fal"),
+        "paid_inference_requires_request_approval": True,
         "planner_groq": bool(os.getenv("GROQ_API_KEY")),
         "planner_gemini": bool(os.getenv("GEMINI_API_KEY")),
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -281,7 +308,7 @@ def health() -> dict:
 
 @app.post("/api/v1/create")
 def create(request: CreationRequest, _: None = Depends(guard)) -> FileResponse:
-    return _render_artifact(request.engine_type, request.title, request.data, request.theme)
+    return _render_artifact(request.engine_type, request.title, request.data, request.theme, request.allow_paid_inference)
 
 
 @app.post("/api/v1/smart-create")
@@ -290,8 +317,8 @@ def smart_create(req: SmartRequest, _: None = Depends(guard)) -> FileResponse:
     if planned and "data" in planned:
         title = planned.get("title") or req.prompt[:120]
         data = planned["data"]
-    elif req.engine_type == "image":
-        # Image needs no structured blueprint; the prompt is enough.
+    elif req.engine_type in {"image", "video"}:
+        # Image and video can start directly from a prompt when structured planning is unavailable.
         title = req.prompt[:120]
         data = {"prompt": req.prompt}
     else:
@@ -299,7 +326,7 @@ def smart_create(req: SmartRequest, _: None = Depends(guard)) -> FileResponse:
             status_code=503,
             detail="AI planner could not generate a blueprint. Check provider keys or quotas.",
         )
-    return _render_artifact(req.engine_type, title, data, req.theme)
+    return _render_artifact(req.engine_type, title, data, req.theme, req.allow_paid_inference)
 
 
 if __name__ == "__main__":

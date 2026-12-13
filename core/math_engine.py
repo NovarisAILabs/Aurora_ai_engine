@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import math
 import operator
 import statistics
 from typing import Any, Dict, Iterable, List, Tuple
@@ -34,6 +35,8 @@ class MathEngine:
     def extract_numbers(rows: Iterable[Dict[str, Any]], key: str) -> List[float]:
         values: List[float] = []
         for row in rows:
+            if not isinstance(row, dict):
+                continue
             raw = row.get(key)
             if isinstance(raw, bool) or raw is None:
                 continue
@@ -71,6 +74,8 @@ class MathEngine:
     ) -> Tuple[List[str], List[float]]:
         totals: Dict[str, float] = {}
         for row in rows:
+            if not isinstance(row, dict):
+                continue
             label = str(row.get(key, "Unspecified"))
             raw = row.get(value_key)
             if isinstance(raw, bool) or raw is None:
@@ -97,15 +102,41 @@ class MathEngine:
         except SyntaxError as exc:
             raise FormulaError(f"Invalid formula: {expression!r}") from exc
 
+        nodes = list(ast.walk(tree))
+        if len(nodes) > 64:
+            raise FormulaError("Formula is too complex (maximum 64 syntax nodes).")
+
+        def depth(node: ast.AST) -> int:
+            children = list(ast.iter_child_nodes(node))
+            return 1 + max((depth(child) for child in children), default=0)
+
+        if depth(tree) > 16:
+            raise FormulaError("Formula is too deeply nested (maximum depth 16).")
+
+        def bounded(value: float) -> float:
+            try:
+                numeric = float(value)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise FormulaError("Formula result is outside the supported numeric range.") from exc
+            if not math.isfinite(numeric) or abs(numeric) > 1e15:
+                raise FormulaError("Formula result is outside the supported numeric range.")
+            return numeric
+
         def visit(node: ast.AST) -> float:
             if isinstance(node, ast.Expression):
                 return visit(node.body)
-            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-                return float(node.value)
+            if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+                return bounded(node.value)
             if isinstance(node, ast.BinOp) and type(node.op) in _ALLOWED_BIN_OPS:
-                return _ALLOWED_BIN_OPS[type(node.op)](visit(node.left), visit(node.right))
+                left, right = visit(node.left), visit(node.right)
+                if isinstance(node.op, ast.Pow) and abs(right) > 12:
+                    raise FormulaError("Exponent magnitude is limited to 12.")
+                try:
+                    return bounded(_ALLOWED_BIN_OPS[type(node.op)](left, right))
+                except (ArithmeticError, OverflowError) as exc:
+                    raise FormulaError("Formula arithmetic is outside the supported range.") from exc
             if isinstance(node, ast.UnaryOp) and type(node.op) in _ALLOWED_UNARY_OPS:
-                return _ALLOWED_UNARY_OPS[type(node.op)](visit(node.operand))
+                return bounded(_ALLOWED_UNARY_OPS[type(node.op)](visit(node.operand)))
             raise FormulaError(f"Unsupported element in formula: {expression!r}")
 
         return visit(tree)

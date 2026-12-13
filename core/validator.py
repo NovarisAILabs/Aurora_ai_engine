@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import zipfile
 from typing import Any, Dict, List
 
 
@@ -33,10 +34,26 @@ class Validator:
             head = handle.read(8)
         ext = expected_ext.lower()
         if ext in (".xlsx", ".pptx", ".docx"):
-            # OOXML containers are ZIP files starting with PK\x03\x04
-            return head[:4] == b"PK\x03\x04"
+            try:
+                with zipfile.ZipFile(path, "r") as archive:
+                    names = set(archive.namelist())
+                    return "[Content_Types].xml" in names and archive.testzip() is None
+            except (OSError, zipfile.BadZipFile):
+                return False
         if ext == ".png":
-            return head[:4] == b"\x89PNG"
+            return head == b"\x89PNG\r\n\x1a\n"
+        if ext == ".pdf":
+            return head.startswith(b"%PDF-")
+        if ext == ".mp4":
+            with open(path, "rb") as handle:
+                handle.seek(4)
+                return handle.read(4) == b"ftyp"
+        if ext == ".zip":
+            try:
+                with zipfile.ZipFile(path, "r") as archive:
+                    return bool(archive.namelist()) and archive.testzip() is None
+            except (OSError, zipfile.BadZipFile):
+                return False
         return True
 
     @staticmethod

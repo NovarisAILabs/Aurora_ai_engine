@@ -7,11 +7,13 @@ from typing import Any, Dict, List
 
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
+from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from core.math_engine import MathEngine
 from core.validator import ValidationError, Validator
+from core.media_assets import build_image_asset, normalize_image_specs
 
 THEME_DEFAULT = {"primary": "1F4E79", "accent": "DDEBF7", "font": "Calibri"}
 
@@ -23,6 +25,10 @@ class SpreadsheetEngine:
         started = time.perf_counter()
         palette = {**THEME_DEFAULT, **(theme or {})}
         rows: List[Dict[str, Any]] = Validator.check_non_empty("data.rows", data.get("rows"))
+        if len(rows) > 10000:
+            raise ValidationError("Spreadsheet is limited to 10,000 data rows.")
+        if any(not isinstance(row, dict) for row in rows):
+            raise ValidationError("Every spreadsheet row must be an object.")
         value_key = data.get("value_key", "value")
         category_key = data.get("category_key", "category")
 
@@ -43,11 +49,32 @@ class SpreadsheetEngine:
         if isinstance(chart_spec, dict) and chart_spec.get("series"):
             self._add_chart(ws, chart_spec, palette)
 
+        visual_paths = []
+        for idx, visual_spec in enumerate(normalize_image_specs(data.get("images"))):
+            visual_path = build_image_asset(visual_spec, f"{title}_visual_{idx + 1}", 640, 360, seed=200 + idx, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
+            visual_paths.append(visual_path)
+            visual = XLImage(str(visual_path))
+            visual.width = min(480, visual.width)
+            visual.height = min(270, visual.height)
+            anchor = visual_spec.get("cell", visual_spec.get("anchor", f"D{2 + idx * 20}")) if isinstance(visual_spec, dict) else f"D{2 + idx * 20}"
+            ws.add_image(visual, str(anchor))
+
         path = Validator.temp_path(self.extension)
-        wb.save(path)
+        try:
+            wb.save(path)
+        finally:
+            for visual_path in visual_paths:
+                visual_path.unlink(missing_ok=True)
         size = Validator.verify_file(path, self.extension)
         _ = (size, started)
         return path
+
+    @staticmethod
+    def _safe_cell_text(value: Any) -> Any:
+        """Prevent spreadsheet formula injection in user-controlled text cells."""
+        if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + value
+        return value
 
     def _style_sheet(
         self,
@@ -63,7 +90,7 @@ class SpreadsheetEngine:
         accent = palette["accent"].lstrip("#")
 
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=2)
-        cell = ws.cell(row=1, column=1, value=title)
+        cell = ws.cell(row=1, column=1, value=self._safe_cell_text(title))
         cell.font = Font(name=palette["font"], size=16, bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor=primary)
         cell.alignment = Alignment(horizontal="center", vertical="center")
@@ -71,14 +98,14 @@ class SpreadsheetEngine:
 
         headers = [category_key.title(), value_key.title()]
         for col, header in enumerate(headers, start=1):
-            h = ws.cell(row=2, column=col, value=header)
+            h = ws.cell(row=2, column=col, value=self._safe_cell_text(header))
             h.font = Font(bold=True, color="FFFFFF")
             h.fill = PatternFill("solid", fgColor=primary)
             h.alignment = Alignment(horizontal="center")
             h.border = Border(bottom=Side(style="thin", color=accent))
 
         for idx, row in enumerate(rows, start=3):
-            ws.cell(row=idx, column=1, value=row.get(category_key, "Unspecified"))
+            ws.cell(row=idx, column=1, value=self._safe_cell_text(row.get(category_key, "Unspecified")))
             ws.cell(row=idx, column=2, value=row.get(value_key))
             if idx % 2 == 0:
                 for col in (1, 2):
@@ -108,7 +135,7 @@ class SpreadsheetEngine:
             size=14, bold=True, color=palette["primary"].lstrip("#")
         )
         for idx, (name, expression) in enumerate(formulas.items(), start=3):
-            ws.cell(row=idx, column=1, value=name).font = Font(bold=True)
+            ws.cell(row=idx, column=1, value=SpreadsheetEngine._safe_cell_text(name)).font = Font(bold=True)
             try:
                 ws.cell(row=idx, column=2, value=MathEngine.evaluate_formula(str(expression)))
             except Exception:
@@ -128,7 +155,7 @@ class SpreadsheetEngine:
             ws.cell(row=idx, column=anchor_col, value=value)
         labels = [str(l) for l in spec.get("labels", [])] or [f"Item {i}" for i in range(1, n + 1)]
         for idx, label in enumerate(labels, start=1):
-            ws.cell(row=idx, column=anchor_col + 1, value=label)
+            ws.cell(row=idx, column=anchor_col + 1, value=self._safe_cell_text(label))
 
         data_ref = Reference(ws, min_col=anchor_col, min_row=1, max_row=n)
         cats_ref = Reference(ws, min_col=anchor_col + 1, min_row=1, max_row=n)

@@ -1,8 +1,9 @@
 """Pydantic JSON contracts for AURORA Creation Engine requests and blueprints."""
 
+import json
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 EngineType = Literal["spreadsheet", "presentation", "document", "design", "image", "video", "code"]
 
@@ -35,6 +36,14 @@ class CreationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     data: Dict[str, Any] = Field(default_factory=dict)
     theme: Optional[Dict[str, Any]] = None
+    allow_paid_inference: bool = False
+
+    @model_validator(mode="after")
+    def enforce_payload_limit(self):
+        size = len(json.dumps(self.model_dump(mode="json"), ensure_ascii=False).encode("utf-8"))
+        if size > 1_800_000:
+            raise ValueError("Creation payload exceeds the 1.8 MB limit.")
+        return self
 
 
 class CreationMetadata(BaseModel):

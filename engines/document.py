@@ -7,7 +7,9 @@ from typing import Any, Dict, List
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.shared import Pt, RGBColor
+from docx.shared import Inches, Pt, RGBColor
+
+from core.media_assets import build_image_asset, image_caption, image_spec_for
 from fpdf import FPDF
 
 from core.math_engine import MathEngine
@@ -22,8 +24,12 @@ class DocumentEngine:
     def build(self, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None) -> str:
         palette = {**THEME_DEFAULT, **(theme or {})}
         sections: List[Dict[str, Any]] = Validator.check_non_empty("data.sections", data.get("sections"))
+        if len(sections) > 200:
+            raise ValidationError("Documents are limited to 200 sections.")
 
         rows = data.get("table", {}).get("rows") if isinstance(data.get("table"), dict) else None
+        if rows and len(rows) > 10000:
+            raise ValidationError("Document tables are limited to 10,000 rows.")
         summary = MathEngine.summarize(MathEngine.extract_numbers(rows or [], data.get("value_key", "value")))
 
         fmt = str(data.get("format", "docx")).lower()
@@ -53,6 +59,18 @@ class DocumentEngine:
             if not isinstance(section, dict) or not section.get("heading"):
                 raise ValidationError("Every section requires a heading")
             doc.add_heading(str(section["heading"]), level=1)
+            visual_spec = image_spec_for(section)
+            if visual_spec:
+                visual_path = build_image_asset(visual_spec, str(section["heading"]), 1200, 800, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
+                try:
+                    doc.add_picture(str(visual_path), width=Inches(5.8))
+                    caption = image_caption(visual_spec)
+                    if caption:
+                        caption_paragraph = doc.add_paragraph(caption)
+                        for run in caption_paragraph.runs:
+                            run.italic = True
+                finally:
+                    visual_path.unlink(missing_ok=True)
             for paragraph in section.get("paragraphs", []):
                 doc.add_paragraph(str(paragraph))
             bullets = section.get("bullets", [])
@@ -129,6 +147,17 @@ class DocumentEngine:
             pdf.set_font("helvetica", style="B", size=13)
             pdf.multi_cell(0, 8, str(section["heading"]))
             pdf.set_text_color(0, 0, 0)
+            visual_spec = image_spec_for(section)
+            if visual_spec:
+                visual_path = build_image_asset(visual_spec, str(section["heading"]), 1200, 800, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
+                try:
+                    pdf.image(str(visual_path), x=pdf.l_margin, w=pdf.w - pdf.l_margin - pdf.r_margin)
+                    caption = image_caption(visual_spec)
+                    if caption:
+                        pdf.set_font("helvetica", style="I", size=9)
+                        pdf.multi_cell(0, 5, caption)
+                finally:
+                    visual_path.unlink(missing_ok=True)
             pdf.set_font("helvetica", size=11)
             for paragraph in section.get("paragraphs", []):
                 pdf.multi_cell(0, 6, str(paragraph))

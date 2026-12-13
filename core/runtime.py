@@ -101,10 +101,13 @@ class RateLimiter:
             if len(hits) >= self.limit:
                 return False
             hits.append(now)
-            # Drop idle keys so the dict cannot grow without bound.
-            if len(self._hits) > 5000:
-                for stale in [k for k, v in self._hits.items() if not v]:
-                    del self._hits[stale]
+            # Expire inactive keys as well as hits for the current key.
+            if len(self._hits) > 1000:
+                for stale_key, stale_hits in list(self._hits.items()):
+                    while stale_hits and now - stale_hits[0] > self.window:
+                        stale_hits.popleft()
+                    if not stale_hits:
+                        self._hits.pop(stale_key, None)
             return True
 
     def retry_after(self, key: str) -> int:

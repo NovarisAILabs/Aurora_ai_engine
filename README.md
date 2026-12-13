@@ -1,6 +1,6 @@
 # AURORA Creation Engine
 
-A modular Python FastAPI backend that generates real downloadable files — Excel spreadsheets, PowerPoint presentations, Word documents, and PNG graphics — through a hybrid architecture: independent specialist engines built on a shared core for math, rendering, and validation.
+A modular Python FastAPI backend that generates real downloadable files — Excel spreadsheets, PowerPoint presentations, Word/PDF documents, PNG graphics, narrated videos, and Code/App project ZIPs — through a hybrid architecture: independent specialist engines built on a shared core for math, rendering, and validation.
 
 ## Architecture
 
@@ -15,6 +15,7 @@ engines/document.py      python-docx -> .docx (headings, paragraphs, tables)
 engines/design.py        Pillow -> .png (bar/line/pie charts, banners)
 engines/image.py         AI image generation (Pollinations / Hugging Face FLUX, labelled local fallback)
 engines/video.py         narrated multi-scene .mp4 (images + edge-tts + moviepy)
+engines/code_app.py      safe source validation + project ZIP packaging (no code execution)
 core/runtime.py          safe output dir, slugs, rate limiter
 ```
 
@@ -36,7 +37,24 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Service status + loaded engines |
+| POST | `/api/v1/smart-create` | Turn a natural-language prompt into a generated artifact |
 | POST | `/api/v1/create` | Create a file and return it as a download |
+
+## Studio behaviour
+
+Natural-language prompts in the studio use `/api/v1/smart-create` and the multi-provider planner. Pasting a JSON payload continues to use `/api/v1/create` for deterministic/manual builds. The Code / App engine packages validated source files and generated image assets into a ZIP; generated code is **not executed** by this service. Run projects only in a separately isolated environment after review.
+
+### Shared visual assets
+
+All artifact engines can now include generated visuals where supported:
+- Documents: add an `image` or `image_prompt` field to a section; optional `caption`.
+- Presentations: add an `image` or `image_prompt` field to a slide; optional `caption`.
+- Spreadsheets: add an `images` list with `prompt` and a worksheet `cell` (for example `D2`).
+- Graphic design: add `image_prompt` (or `background_image`) to create a generated image background; `kind` accepts `poster` and `cover`.
+- Code/App projects: add an `images` list with `prompt` and an optional safe ZIP `path` such as `assets/hero.png`.
+- Videos: the existing scene engine uses the improved image engine for each scene.
+
+Embedded image specs accept a prompt string or an object with `prompt`, optional `caption`, `style`, `negative_prompt`, and `seed`. Each artifact is limited to eight generated embedded images.
 
 ## Sample payloads
 
@@ -175,15 +193,44 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 
 | Variable | Purpose |
 | --- | --- |
-| `HF_TOKEN` | Enables the Hugging Face FLUX image provider (recommended; free token) |
-| `AURORA_IMAGE_PROVIDERS` | Provider order, default `pollinations,huggingface` |
-| `AURORA_API_KEY` | If set, `/api/v1/create` requires an `X-API-Key` header |
+| `HF_TOKEN2` | Preferred dedicated Hugging Face Inference Providers token for routed image/video generation; fine-grained token with `Make calls to Inference Providers` permission |
+| `HF_TOKEN` | Backwards-compatible fallback for routed image/video generation and existing Hub access; legacy Hub inference continues to use this variable |
+| `FAL_API_KEY` or `FAL_KEY` | Authenticates optional fal hosted GPU inference; usage is metered and may be billable |
+| `AURORA_ALLOW_PAID_INFERENCE` | Must be `true` to enable any metered hosted inference; defaults to `false` |
+| `allow_paid_inference` | Explicit per-request boolean on `/api/v1/create` and `/api/v1/smart-create`; defaults to `false` and must be true alongside the server setting |
+| `AURORA_FAL_IMAGE_MODEL` | fal image endpoint; default `fal-ai/flux-1/schnell` |
+| `AURORA_FAL_VIDEO_MODEL` | fal video endpoint; default `fal-ai/wan/v2.7/text-to-video` |
+| `AURORA_FAL_IMAGE_TIMEOUT` | Maximum image queue wait/inference time in seconds (default 240) |
+| `AURORA_FAL_VIDEO_TIMEOUT` | Maximum video queue wait/inference time in seconds (default 600) |
+| `AURORA_IMAGE_PROVIDERS` | Provider order, default `fal,huggingface_providers,diffusers,pollinations_v2,huggingface,pollinations` (metered providers are skipped unless server and per-request approval are enabled) |
+| `POLLINATIONS_API_KEY` | Enables current Pollinations image API and optional hosted video generation; usage may be billable |
+| `AURORA_POLLINATIONS_IMAGE_MODEL` | Image model ID; default `black-forest-labs/flux.1-schnell` |
+| `AURORA_IMAGE_QUALITY` | Pollinations image quality hint; default `high` |
+| `AURORA_LOCAL_IMAGE_MODEL` | Optional local Diffusers image model ID, e.g. `black-forest-labs/FLUX.1-schnell` |
+| `AURORA_VIDEO_PROVIDER` | Legacy single-provider override: `local`, `wan_diffusers`, `pollinations`, `fal`, or `huggingface_providers` |
+| `AURORA_VIDEO_PROVIDERS` | Ordered provider chain; default `fal,huggingface_providers,pollinations,local` |
+| `AURORA_HF_IMAGE_MODEL` / `AURORA_HF_VIDEO_MODEL` | Hugging Face Inference Providers model IDs |
+| `AURORA_HF_IMAGE_PROVIDER` / `AURORA_HF_VIDEO_PROVIDER` | Provider route (`auto` by default; may be set to a supported provider) |
+| `AURORA_HF_IMAGE_TIMEOUT` / `AURORA_HF_VIDEO_TIMEOUT` | Hugging Face client timeout in seconds |
+| `AURORA_WAN_MODEL` | Wan Diffusers model ID; default `Wan-AI/Wan2.1-T2V-1.3B-Diffusers` |
+| `AURORA_POLLINATIONS_VIDEO_MODEL` | Hosted video model ID; default `alibaba/wan-2.6` |
+| `AURORA_API_KEY` | If set, both creation endpoints require an `X-API-Key` header |
 | `AURORA_RATE_LIMIT` | Requests per minute per IP (default 20, `0` disables) |
 | `AURORA_CORS_ORIGINS` | Comma separated allowed origins (default `*`) |
 | `AURORA_RETENTION_MINUTES` | Stale staged files are purged at startup (default 60) |
 | `LOG_LEVEL` | Default `INFO` |
 
 If the image engine returns a placeholder labelled "AURORA VISUAL - PLACEHOLDER", no image provider responded. The response header `X-Aurora-Provider` tells you which one produced each image.
+
+### Separate hosted GPU inference
+
+AURORA can keep its API and artifact-building engines on a lightweight host while sending image/video jobs to fal's asynchronous GPU queue. Configure `FAL_API_KEY` (or `FAL_KEY`) and the model IDs above. Image generation defaults to `fal-ai/flux-1/schnell` (the `fal-ai/flux/schnell` alias is also available); video uses `fal-ai/wan/v2.7/text-to-video` by default (override with `AURORA_FAL_VIDEO_MODEL`) and sends prompt, duration, aspect ratio, resolution and safety settings. Hosted inference requires both `AURORA_ALLOW_PAID_INFERENCE=true` and request field `allow_paid_inference: true`; it is opt-in, metered, and may incur charges; AURORA does not claim it is a free unlimited GPU host. Queue timeouts, URL-host validation, output MIME checks, and output-size limits are enforced. The queue adapter automatically switches from `queue.fal.run` to fal's documented `queue.falrun.com` backup (and rewrites returned status/result URLs) only when the gateway connection cannot be established; it does not replay requests after HTTP errors or read timeouts. If remote video inference is unavailable, the existing local narrated-scene renderer remains the fallback.
+
+For a fully self-hosted GPU service, deploy the same open model weights behind a private HTTP inference endpoint on a GPU-capable host and add a dedicated adapter; the AURORA main API should not be expected to execute large diffusion models on a CPU-only app host.
+
+### Open model repositories and compute notes
+
+See [models/README.md](models/README.md) for the open-weight image and video model integrations. Open model weights may be free to download under their stated licenses, but running them still requires suitable GPU compute. The local Diffusers and Wan backends are optional and are not installed by the default lightweight requirements. Pollinations and hosted inference services may charge for generation; configure them only after reviewing their current terms and pricing.
 
 ### Tests
 
