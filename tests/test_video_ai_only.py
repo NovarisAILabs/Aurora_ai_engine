@@ -69,6 +69,29 @@ def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize("same_frames", [True, False])
+def test_hf_zerogpu_supports_legacy_hf_token_client(monkeypatch, tmp_path):
+    monkeypatch.setenv("AURORA_HF_ZEROGPU_ENABLED", "true")
+    monkeypatch.setenv("HF_TOKEN2", "preferred-token")
+    video_path = tmp_path / "generated.mp4"
+    video_path.write_bytes(b"\\x00\\x00\\x00\\x18ftyp" + b"x" * 6000)
+    calls = {}
+
+    class LegacyClient:
+        def __init__(self, space, hf_token, verbose):
+            calls["space"] = space
+            calls["token"] = hf_token
+
+        def predict(self, *args, api_name):
+            return str(video_path)
+
+    monkeypatch.setitem(sys.modules, "gradio_client", SimpleNamespace(Client=LegacyClient))
+    engine = bare_engine()
+    engine._verify_generative_mp4 = lambda path: None
+    result = engine._build_hf_zerogpu_video("Test", {"prompt": "moving city"})
+    assert result == video_path
+    assert calls["token"] == "preferred-token"
+
+
 def test_ai_video_validator_rejects_static_frame_conversion(monkeypatch, tmp_path, same_frames):
     path = tmp_path / "sample.mp4"
     path.write_bytes(b"\x00\x00\x00\x18ftyp" + b"x" * 6000)
