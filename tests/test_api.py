@@ -59,7 +59,8 @@ def test_engine_errors_are_json_not_plain_text(monkeypatch):
     monkeypatch.setattr(main.ENGINES["document"], "build", broken)
     res = client.post("/api/v1/create", json={"engine_type": "document", "title": "x"})
     assert res.status_code == 500
-    assert "kaboom" in res.json()["detail"]
+    assert "kaboom" not in res.json()["detail"]
+    assert res.json()["detail"] == "The selected engine could not complete this request."
 
 
 def test_api_key_is_enforced(monkeypatch):
