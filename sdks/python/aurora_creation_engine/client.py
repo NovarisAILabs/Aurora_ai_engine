@@ -76,6 +76,9 @@ class AuroraClient:
     def capabilities(self) -> dict[str, Any]:
         return self._request("GET", "/api/v1/capabilities").json()
 
+    def engines(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/engines").json()
+
     def providers(self) -> dict[str, Any]:
         return self._request("GET", "/api/v1/providers").json()
 
