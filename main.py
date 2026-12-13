@@ -48,6 +48,7 @@ from core.ai_planner import plan_blueprint
 from core.capabilities import capability_snapshot
 from core.mcp_server import TOOLS as MCP_TOOLS, handle_message as handle_mcp_message
 from core.jobs import JobStore
+from core.agent_approvals import AgentApprovalStore
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
@@ -74,7 +75,7 @@ from core.runtime import (
 from core.validator import ValidationError, Validator
 from schemas import (
     AgentPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
-    EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
+    AgentTaskSubmissionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
     ResearchSearchRequest, SpeechRequest, SupportAnswerRequest, TranslationBatchRequest,
     TranslationDocumentRequest, TranslationRequest, WorkflowCreationRequest,
 )
@@ -86,7 +87,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -115,6 +116,10 @@ JOB_STORE = JobStore(
     STATE_DIR / "creation_jobs.sqlite3",
     OUTPUT_DIR,
     retention_hours=env_int("AURORA_JOB_RETENTION_HOURS", 24),
+)
+AGENT_APPROVALS = AgentApprovalStore(
+    STATE_DIR / "agent_approvals.sqlite3",
+    retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
 )
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, min(8, env_int("AURORA_JOB_WORKERS", 2))))
 log.info("Output dir: %s; job state dir: %s", OUTPUT_DIR, STATE_DIR)
@@ -789,6 +794,70 @@ def agents_plan(payload: AgentPlanRequest, _: str = Depends(guard)) -> dict:
         return plan_agent_task(payload.goal, payload.actions)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/agents/tasks", status_code=202)
+def submit_agent_task(payload: AgentTaskSubmissionRequest, owner: str = Depends(guard)) -> dict:
+    """Create a tenant-owned proposal; no worker starts before explicit approval."""
+    request_data = payload.request.model_dump(mode="json")
+    try:
+        approval = AGENT_APPROVALS.create(owner, payload.goal, request_data)
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
+    approval["approval_url"] = f"/api/v1/agents/tasks/{approval['approval_id']}"
+    approval["approve_url"] = f"/api/v1/agents/tasks/{approval['approval_id']}/approve"
+    approval["reject_url"] = f"/api/v1/agents/tasks/{approval['approval_id']}/reject"
+    approval["notice"] = "This task is not running. Review the goal and payload, then explicitly approve it."
+    return approval
+
+
+@app.get("/api/v1/agents/tasks/{approval_id}")
+def get_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
+    record = AGENT_APPROVALS.get(owner, approval_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Agent approval not found.")
+    if record.get("job_id"):
+        record["job_status_url"] = f"/api/v1/jobs/{record['job_id']}"
+        record["job_download_url"] = f"/api/v1/jobs/{record['job_id']}/download"
+    return record
+
+
+@app.post("/api/v1/agents/tasks/{approval_id}/approve", status_code=202)
+def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
+    """Approve once, then submit the already validated bounded job to the existing queue."""
+    record = AGENT_APPROVALS.approve(owner, approval_id)
+    if record is None:
+        existing = AGENT_APPROVALS.get(owner, approval_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Agent approval not found.")
+        raise HTTPException(status_code=409, detail=f"Approval is already {existing['state']} or no longer pending.")
+    try:
+        request_data = record["request"]
+        engine_label = "workflow" if request_data.get("job_type") == "workflow" else str(request_data.get("engine_type"))
+        job_id = JOB_STORE.create(owner, request_data, str(request_data.get("title") or record["goal"]), engine_label)
+        AGENT_APPROVALS.mark_submitted(approval_id, job_id)
+        JOB_EXECUTOR.submit(_execute_async_job, job_id)
+    except Exception as exc:
+        AGENT_APPROVALS.mark_failed(approval_id)
+        if isinstance(exc, OverflowError):
+            raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
+        if isinstance(exc, RuntimeError):
+            raise HTTPException(status_code=503, detail="The creation worker pool is unavailable.") from exc
+        log.exception("Could not submit approved agent task [%s]", approval_id)
+        raise HTTPException(status_code=503, detail="The approved task could not be submitted.") from exc
+    return {"approval_id": approval_id, "state": "submitted", "job_id": job_id,
+            "status_url": f"/api/v1/jobs/{job_id}", "download_url": f"/api/v1/jobs/{job_id}/download",
+            "notice": "Approval accepted. Paid inference remains disabled for this agent workflow."}
+
+
+@app.post("/api/v1/agents/tasks/{approval_id}/reject")
+def reject_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
+    if not AGENT_APPROVALS.reject(owner, approval_id):
+        existing = AGENT_APPROVALS.get(owner, approval_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Agent approval not found.")
+        raise HTTPException(status_code=409, detail=f"Approval is already {existing['state']} or no longer pending.")
+    return {"approval_id": approval_id, "state": "rejected"}
 
 
 @app.get("/ops/metrics")

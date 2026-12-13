@@ -186,3 +186,17 @@ class TranslationDocumentRequest(BaseModel):
     title: str = Field(default="Translated document", min_length=1, max_length=160)
     document_format: Literal["docx", "pdf"] = "docx"
     include_original: bool = False
+
+
+class AgentTaskSubmissionRequest(BaseModel):
+    """A bounded creation job that cannot start until its tenant approves it."""
+    goal: str = Field(min_length=1, max_length=1000)
+    request: AsyncCreationRequest
+
+    @model_validator(mode="after")
+    def block_paid_inference(self):
+        if self.request.allow_paid_inference:
+            raise ValueError("Agent approval workflows do not accept paid-inference requests.")
+        if self.request.tasks and any(task.allow_paid_inference for task in self.request.tasks):
+            raise ValueError("Agent approval workflows do not accept paid-inference tasks.")
+        return self
