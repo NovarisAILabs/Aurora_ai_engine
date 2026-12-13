@@ -49,6 +49,13 @@ class SpreadsheetEngine:
         _ = (size, started)
         return path
 
+    @staticmethod
+    def _safe_cell_text(value: Any) -> Any:
+        """Prevent spreadsheet formula injection in user-controlled text cells."""
+        if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + value
+        return value
+
     def _style_sheet(
         self,
         ws: Any,
@@ -63,7 +70,7 @@ class SpreadsheetEngine:
         accent = palette["accent"].lstrip("#")
 
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=2)
-        cell = ws.cell(row=1, column=1, value=title)
+        cell = ws.cell(row=1, column=1, value=self._safe_cell_text(title))
         cell.font = Font(name=palette["font"], size=16, bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor=primary)
         cell.alignment = Alignment(horizontal="center", vertical="center")
@@ -71,14 +78,14 @@ class SpreadsheetEngine:
 
         headers = [category_key.title(), value_key.title()]
         for col, header in enumerate(headers, start=1):
-            h = ws.cell(row=2, column=col, value=header)
+            h = ws.cell(row=2, column=col, value=self._safe_cell_text(header))
             h.font = Font(bold=True, color="FFFFFF")
             h.fill = PatternFill("solid", fgColor=primary)
             h.alignment = Alignment(horizontal="center")
             h.border = Border(bottom=Side(style="thin", color=accent))
 
         for idx, row in enumerate(rows, start=3):
-            ws.cell(row=idx, column=1, value=row.get(category_key, "Unspecified"))
+            ws.cell(row=idx, column=1, value=self._safe_cell_text(row.get(category_key, "Unspecified")) )
             ws.cell(row=idx, column=2, value=row.get(value_key))
             if idx % 2 == 0:
                 for col in (1, 2):
@@ -128,7 +135,7 @@ class SpreadsheetEngine:
             ws.cell(row=idx, column=anchor_col, value=value)
         labels = [str(l) for l in spec.get("labels", [])] or [f"Item {i}" for i in range(1, n + 1)]
         for idx, label in enumerate(labels, start=1):
-            ws.cell(row=idx, column=anchor_col + 1, value=label)
+            ws.cell(row=idx, column=anchor_col + 1, value=self._safe_cell_text(label))
 
         data_ref = Reference(ws, min_col=anchor_col, min_row=1, max_row=n)
         cats_ref = Reference(ws, min_col=anchor_col + 1, min_row=1, max_row=n)
