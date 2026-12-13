@@ -283,13 +283,16 @@ def home() -> HTMLResponse:
 @app.get("/health")
 def health() -> dict:
     return {
-        "status": "ok" if all(name in ENGINES for name in ("spreadsheet", "presentation", "document", "design", "image", "code")) else "degraded",
+        "status": "ok" if all(name in ENGINES for name in ("spreadsheet", "presentation", "document", "design", "image", "video", "code")) else "degraded",
         "service": "AURORA Creation Engine",
         "version": VERSION,
         "engines": sorted(ENGINES.keys()),
         "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
         "auth_required": bool(API_KEY),
         "image_provider_hf": bool(os.getenv("HF_TOKEN")),
+        "image_provider_pollinations": bool(os.getenv("POLLINATIONS_API_KEY")),
+        "image_provider_local": bool(os.getenv("AURORA_LOCAL_IMAGE_MODEL")),
+        "video_provider": os.getenv("AURORA_VIDEO_PROVIDER", "local"),
         "planner_groq": bool(os.getenv("GROQ_API_KEY")),
         "planner_gemini": bool(os.getenv("GEMINI_API_KEY")),
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -307,8 +310,8 @@ def smart_create(req: SmartRequest, _: None = Depends(guard)) -> FileResponse:
     if planned and "data" in planned:
         title = planned.get("title") or req.prompt[:120]
         data = planned["data"]
-    elif req.engine_type == "image":
-        # Image needs no structured blueprint; the prompt is enough.
+    elif req.engine_type in {"image", "video"}:
+        # Image and video can start directly from a prompt when structured planning is unavailable.
         title = req.prompt[:120]
         data = {"prompt": req.prompt}
     else:
