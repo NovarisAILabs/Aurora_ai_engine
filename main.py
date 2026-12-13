@@ -430,7 +430,7 @@ def research_pack(payload: ResearchPackRequest, owner: str = Depends(guard)) -> 
         "title": f"Research Brief - {payload.query[:120]}",
         "data": {
             "format": payload.document_format,
-            "subtitle": "Source-discovery report • original sources require independent review",
+            "subtitle": "Source-discovery report - original sources require independent review",
             "sections": [
                 {
                     "heading": "Research scope and limitations",
