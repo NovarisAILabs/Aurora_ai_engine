@@ -308,7 +308,7 @@ class VideoEngine:
         try:
             duration = float(os.getenv("AURORA_HF_ZEROGPU_DURATION", "2"))
         except (TypeError, ValueError):
-            duration = 6
+            duration = 2.0
         duration = min(5.0, max(1.0, duration))
         output_path: Path | None = None
         try:
