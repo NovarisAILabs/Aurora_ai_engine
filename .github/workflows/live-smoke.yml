@@ -11,6 +11,11 @@ on:
         required: false
         default: https://aurora-ai-engine.onrender.com
         type: string
+      strict_ai_video:
+        description: Run one real LTX-2.3 ZeroGPU generation (uses GPU quota)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -27,4 +32,9 @@ jobs:
       - name: Run non-paid live generation checks
         env:
           AURORA_BASE_URL: ${{ inputs.base_url || 'https://aurora-ai-engine.onrender.com' }}
-        run: python scripts/live_smoke.py --base-url "$AURORA_BASE_URL" --timeout 900
+        run: |
+          ARGS=(--base-url "$AURORA_BASE_URL" --timeout 900)
+          if [[ "${{ inputs.strict_ai_video }}" == "true" ]]; then
+            ARGS+=(--strict-ai-video)
+          fi
+          python scripts/live_smoke.py "${ARGS[@]}"

@@ -303,6 +303,51 @@ def run_smart_image_case(base_url: str, timeout: int) -> tuple[str, int, str]:
         raise RuntimeError(f"smart-create image request failed: {exc.reason}") from exc
 
 
+
+def run_smart_ai_video_case(base_url: str, timeout: int) -> tuple[str, int, str]:
+    """Explicitly verify genuine LTX-2.3 generation without accepting local fallback."""
+    payload = {
+        "engine_type": "video",
+        "prompt": (
+            "Create a genuine AI-generated video using LTX-2.3 text-to-video. "
+            "Show a red kite flying across a beach with visible natural motion. "
+            "Do not use a slideshow, static image animation, or local Ken Burns fallback."
+        ),
+        "require_ai_video": True,
+        "allow_paid_inference": False,
+    }
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/api/v1/smart-create",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "video/mp4"},
+        method="POST",
+    )
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read()
+            provider = response.headers.get("X-Aurora-Provider", "")
+            artifact_status = response.headers.get("X-Aurora-Artifact-Status", "")
+            if response.headers.get("X-Aurora-Engine") != "video":
+                raise ValueError("Smart Create did not return the video engine header.")
+            if provider != "huggingface-zerogpu-ltx-2.3":
+                raise ValueError(
+                    f"Expected genuine LTX-2.3 provider, got {provider or 'not reported'}."
+                )
+            if artifact_status != "ai-generated":
+                raise ValueError(
+                    f"Expected X-Aurora-Artifact-Status=ai-generated, got {artifact_status or 'not reported'}."
+                )
+            validate_artifact("mp4", body)
+            elapsed = int((time.monotonic() - started) * 1000)
+            return "PASS", len(body), f"smart-create genuine LTX-2.3 video ({elapsed} ms, provider={provider})"
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(2000).decode("utf-8", "replace")
+        raise RuntimeError(f"strict AI video returned HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"strict AI video request failed: {exc.reason}") from exc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -321,6 +366,11 @@ def main() -> int:
         type=int,
         default=900,
         help="Maximum seconds to wait for a deployment/cold start to become ready (default: 900)",
+    )
+    parser.add_argument(
+        "--strict-ai-video",
+        action="store_true",
+        help="Spend one live Hugging Face ZeroGPU request to verify genuine LTX-2.3 output.",
     )
     args = parser.parse_args()
 
@@ -399,7 +449,15 @@ def main() -> int:
         failures += 1
         print(f"[FAIL] video: {exc}", file=sys.stderr)
 
-    total = len(CASES) + 3
+    if args.strict_ai_video:
+        try:
+            status, size, label = run_smart_ai_video_case(args.base_url, args.timeout)
+            print(f"[{status}] {label} — {size:,} bytes")
+        except Exception as exc:
+            failures += 1
+            print(f"[FAIL] strict AI video: {exc}", file=sys.stderr)
+
+    total = len(CASES) + 3 + int(args.strict_ai_video)
     passed = total - failures
     print(f"\nResult: {passed}/{total} checks passed.")
     return 0 if failures == 0 else 1
