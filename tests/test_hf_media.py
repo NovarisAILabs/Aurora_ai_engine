@@ -193,6 +193,9 @@ def test_hf_zerogpu_video_generates_and_validates_mp4(monkeypatch, tmp_path):
     monkeypatch.delenv("AURORA_HF_ZEROGPU_SPACE", raising=False)
     monkeypatch.delenv("AURORA_HF_ZEROGPU_API", raising=False)
     engine = VideoEngine()
+    # This adapter test checks Gradio argument mapping; frame decoding is
+    # covered by the dedicated validator tests and requires a real MP4 fixture.
+    engine._verify_generative_mp4 = lambda path: None
     output = engine._build_hf_zerogpu_video("sample", {"prompt": "A red kite flying over a beach"})
     try:
         assert output is not None
