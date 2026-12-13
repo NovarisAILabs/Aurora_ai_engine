@@ -831,6 +831,7 @@ def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
         if existing is None:
             raise HTTPException(status_code=404, detail="Agent approval not found.")
         raise HTTPException(status_code=409, detail=f"Approval is already {existing['state']} or no longer pending.")
+    job_id = None
     try:
         request_data = record["request"]
         engine_label = "workflow" if request_data.get("job_type") == "workflow" else str(request_data.get("engine_type"))
@@ -838,6 +839,8 @@ def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
         AGENT_APPROVALS.mark_submitted(approval_id, job_id)
         JOB_EXECUTOR.submit(_execute_async_job, job_id)
     except Exception as exc:
+        if job_id:
+            JOB_STORE.fail_queued(job_id, "The approved task could not be handed to a worker.")
         AGENT_APPROVALS.mark_failed(approval_id)
         if isinstance(exc, OverflowError):
             raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
