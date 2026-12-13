@@ -7,7 +7,7 @@ This map describes the current platform contract. Capability families are not al
 | Research and discovery | Partial | Multi-provider source discovery; requires Tavily, Brave Search or SerpAPI configuration; no automatic fact-checking |
 | Software and development | Available | Code project packaging and smart-create |
 | Data and mathematics | Available | Shared spreadsheet/design engines and safe math endpoints |
-| Agents and automation | Partial | Tenant-scoped async jobs, bounded workflows and approval-aware internal task planning; no general autonomous agent or scheduler |
+| Agents and automation | Partial | Tenant-scoped async jobs, bounded workflows and persistent approve/reject gates for creation tasks; no general autonomous agent or scheduler |
 | Documents and knowledge | Available | DOCX/PDF generation and media embedding |
 | Productivity and office | Available | Documents, spreadsheets, presentations, bounded workflows and async job execution |
 | Design and creativity | Available | PNG banners, posters and charts |

@@ -18,6 +18,7 @@ engines/video.py         narrated multi-scene .mp4 (images + edge-tts + moviepy)
 engines/code_app.py      safe source validation + project ZIP packaging (no code execution)
 core/engine_registry.py central specialist-engine catalogue and concurrency gates
 core/jobs.py             SQLite job persistence, tenant ownership, retention and cancellation
+core/agent_approvals.py  Persistent tenant-scoped approval queue for bounded agent tasks
 core/provider_registry.py non-secret provider configuration and engine coverage
 core/research_engine.py multi-provider source discovery and deduplication
 core/runtime.py          safe output dir, slugs, rate limiter
@@ -63,7 +64,11 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | POST | `/api/v1/education/quiz` | Build source-grounded practice questions |
 | POST | `/api/v1/support/answer` | Retrieve relevant passages from supplied support knowledge |
 | POST | `/api/v1/business/metrics` | Analyse KPI changes from supplied figures |
-| POST | `/api/v1/agents/plan` | Create a bounded, approval-aware internal task plan |
+| POST | `/api/v1/agents/plan` | Create a bounded internal task plan |
+| POST | `/api/v1/agents/tasks` | Propose a bounded creation task; does not execute before approval |
+| GET | `/api/v1/agents/tasks/{approval_id}` | Read tenant-scoped approval state |
+| POST | `/api/v1/agents/tasks/{approval_id}/approve` | Approve and queue the proposed task |
+| POST | `/api/v1/agents/tasks/{approval_id}/reject` | Reject a pending task proposal |
 | GET | `/api/v1/providers` | Non-secret provider configuration and engine coverage |
 | POST | `/api/v1/jobs` | Queue an asynchronous artifact or multi-engine workflow |
 | GET | `/api/v1/jobs/{job_id}` | Read tenant-scoped job status |
@@ -429,3 +434,8 @@ Example safe math tool call:
 ```json
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aurora.math.evaluate","arguments":{"expression":"(12 + 8) / 4"}}}
 ```
+
+
+## Approval-controlled agent tasks (1.9.0)
+
+Agent task proposals are persisted in a separate SQLite store and scoped to the authenticated tenant. Creating a proposal never starts a worker. A caller must review the goal and request, then explicitly call the approve endpoint; rejection is also explicit. Approval submits only the existing bounded artifact/workflow job format to the established queue. Arbitrary code execution, external account actions, and paid inference are not enabled by this workflow. Approval records expire according to `AURORA_AGENT_APPROVAL_RETENTION_HOURS` (default 24). This is an approval gate for creation jobs, not a general autonomous agent runtime or distributed worker system.

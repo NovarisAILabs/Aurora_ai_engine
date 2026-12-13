@@ -233,7 +233,7 @@ def test_math_summary_and_safe_formula_endpoints():
 
 
 def test_release_version_is_current():
-    assert client.get("/health").json()["version"] == "1.8.0"
+    assert client.get("/health").json()["version"] == "1.9.0"
 
 
 def test_provider_registry_is_exposed_without_secrets(monkeypatch):
@@ -531,7 +531,7 @@ def test_mcp_initialize_and_tools_list():
         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
     })
     assert initialized.status_code == 200
-    assert initialized.json()["result"]["serverInfo"]["version"] == "1.8.0"
+    assert initialized.json()["result"]["serverInfo"]["version"] == "1.9.0"
     listed = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert listed.status_code == 200
     names = {tool["name"] for tool in listed.json()["result"]["tools"]}
@@ -556,3 +556,20 @@ def test_mcp_unknown_tool_returns_tool_error_not_server_crash():
     })
     assert response.status_code == 200
     assert response.json()["result"]["isError"] is True
+
+
+
+def test_global_build_admission_rejects_over_capacity(monkeypatch):
+    class BusySlot:
+        def acquire(self, timeout=None):
+            return False
+
+    monkeypatch.setattr(main, "BUILD_SLOT", BusySlot())
+    response = client.post("/api/v1/create", json={
+        "engine_type": "design",
+        "title": "Capacity check",
+        "data": {"kind": "banner", "message": "Hello"},
+    })
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "10"
+    assert "build capacity" in response.json()["detail"].lower()
