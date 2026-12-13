@@ -125,11 +125,22 @@ class VideoEngine:
             out_path = Path(out_tmp.name)
             out_tmp.close()
 
+            # MoviePy otherwise writes its intermediate AAC file into the
+            # process working directory, which may be read-only on hosted runtimes.
+            audio_tmp = tempfile.NamedTemporaryFile(
+                prefix="aurora-moviepy-", delete=False, suffix=".m4a"
+            )
+            audio_tmp_path = Path(audio_tmp.name)
+            audio_tmp.close()
+            audio_tmp_path.unlink(missing_ok=True)
+
             final_video.write_videofile(
                 str(out_path),
                 fps=24,
                 codec="libx264",
                 audio_codec="aac",
+                temp_audiofile=str(audio_tmp_path),
+                remove_temp=True,
                 logger=None,
             )
 
@@ -146,6 +157,8 @@ class VideoEngine:
                     pass
             for asset in temp_assets:
                 asset.unlink(missing_ok=True)
+            if "audio_tmp_path" in locals():
+                audio_tmp_path.unlink(missing_ok=True)
             if not success and out_path is not None:
                 out_path.unlink(missing_ok=True)
 
