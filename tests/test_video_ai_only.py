@@ -44,7 +44,7 @@ def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_
     monkeypatch.setenv("HF_TOKEN2", "preferred-token")
     monkeypatch.setenv("HF_TOKEN", "fallback-token")
     video_path = tmp_path / "generated.mp4"
-    video_path.write_bytes(b"\\x00\\x00\\x00\\x18ftyp" + b"x" * 6000)
+    video_path.write_bytes(b"\x00\x00\x00\\x18ftyp" + b"x" * 6000)
     calls = {}
 
     class FakeClient:
@@ -71,7 +71,7 @@ def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_
 @pytest.mark.parametrize("same_frames", [True, False])
 def test_ai_video_validator_rejects_static_frame_conversion(monkeypatch, tmp_path, same_frames):
     path = tmp_path / "sample.mp4"
-    path.write_bytes(b"\\x00\\x00\\x00\\x18ftyp" + b"x" * 6000)
+    path.write_bytes(b"\x00\x00\x00\\x18ftyp" + b"x" * 6000)
     probe = SimpleNamespace(stdout=json.dumps({
         "streams": [{"codec_type": "video", "duration": "2.0"}],
         "format": {"duration": "2.0"},
