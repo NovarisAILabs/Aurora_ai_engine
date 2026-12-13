@@ -380,13 +380,17 @@ def home() -> HTMLResponse:
 
 @app.get("/api/v1/capabilities")
 def capabilities(_: str = Depends(guard)) -> dict:
-    """List the platform's 15 capability families with honest live status."""
-    return capability_snapshot(set(ENGINES), research_configured=bool(configured_research_providers()))
+    """List all platform capability families with honest live status."""
+    return capability_snapshot(
+        set(ENGINES),
+        research_configured=bool(configured_research_providers()),
+        translation_configured=bool(configured_translation_providers()),
+    )
 
 
 @app.get("/api/v1/engines")
 def engine_catalogue(_: str = Depends(guard)) -> dict:
-    """Expose the seven specialist engines and their live load state."""
+    """Expose the seven specialist artifact engines and their live load state."""
     snapshot = REGISTRY.snapshot()
     for engine_id, details in snapshot.items():
         details["status"] = "available" if engine_id in ENGINES else "unavailable"
