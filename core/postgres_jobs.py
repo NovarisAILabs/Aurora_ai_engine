@@ -1,0 +1,295 @@
+"""PostgreSQL-backed leased queue primitives for horizontally shared workers.
+
+This adapter deliberately keeps artifact paths as opaque metadata. A deployment
+must pair it with shared artifact storage (or a shared mounted volume) before
+placing API and worker processes on different hosts.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+
+class PostgresJobStore:
+    """JobStore-compatible PostgreSQL queue with atomic SKIP LOCKED claims.
+
+    psycopg 3 is imported lazily so SQLite-only installations remain lightweight.
+    The schema is owned by this adapter and created idempotently on startup.
+    """
+
+    backend = "postgresql"
+
+    def __init__(self, database_url: str, output_dir: str | Path,
+                 retention_hours: int = 24, connect_timeout: int = 10) -> None:
+        if not database_url or not database_url.strip():
+            raise ValueError("AURORA_SHARED_DATABASE_URL is required for PostgreSQL jobs.")
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError("PostgreSQL jobs require psycopg[binary]>=3.2,<4.") from exc
+        self._psycopg = psycopg
+        self._dict_row = dict_row
+        self.database_url = database_url
+        self.output_dir = Path(output_dir).resolve()
+        self.retention_seconds = max(1, int(retention_hours)) * 3600
+        self.connect_timeout = max(2, min(30, int(connect_timeout)))
+        self._initialize()
+
+    @staticmethod
+    def _owner_digest(owner_id: str) -> str:
+        return hashlib.sha256(str(owner_id).encode("utf-8")).hexdigest()
+
+    def _connect(self):
+        return self._psycopg.connect(
+            self.database_url, connect_timeout=self.connect_timeout,
+            row_factory=self._dict_row,
+        )
+
+    def _initialize(self) -> None:
+        with self._connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS aurora_creation_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    owner_digest TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK (state IN ('queued','running','completed','failed','cancelled')),
+                    request_json JSONB NOT NULL,
+                    title TEXT NOT NULL,
+                    engine_type TEXT NOT NULL,
+                    created_at DOUBLE PRECISION NOT NULL,
+                    updated_at DOUBLE PRECISION NOT NULL,
+                    expires_at DOUBLE PRECISION NOT NULL,
+                    result_path TEXT,
+                    filename TEXT,
+                    media_type TEXT,
+                    size_bytes BIGINT,
+                    provider TEXT,
+                    artifact_status TEXT,
+                    duration_ms INTEGER,
+                    error TEXT,
+                    lease_token TEXT,
+                    lease_owner TEXT,
+                    lease_expires_at DOUBLE PRECISION,
+                    attempts INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS aurora_jobs_claim_idx ON aurora_creation_jobs(state, created_at) WHERE state='queued'")
+            db.execute("CREATE INDEX IF NOT EXISTS aurora_jobs_owner_idx ON aurora_creation_jobs(owner_digest, created_at DESC)")
+            db.execute("CREATE INDEX IF NOT EXISTS aurora_jobs_lease_idx ON aurora_creation_jobs(state, lease_expires_at)")
+
+    def purge_expired(self) -> int:
+        now = time.time()
+        with self._connect() as db:
+            rows = db.execute(
+                "DELETE FROM aurora_creation_jobs WHERE expires_at < %s RETURNING result_path",
+                (now,),
+            ).fetchall()
+        # Local-file cleanup is best-effort; shared object storage has its own lifecycle.
+        for row in rows:
+            raw = row.get("result_path")
+            if raw:
+                path = Path(raw).resolve()
+                if path.is_relative_to(self.output_dir):
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        return len(rows)
+
+    def create(self, owner_id: str, request_data: dict[str, Any], title: str,
+               engine_type: str, max_active: int = 40) -> str:
+        self.purge_expired()
+        owner, now, job_id = self._owner_digest(owner_id), time.time(), uuid.uuid4().hex
+        with self._connect() as db:
+            db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (owner,))
+            active = db.execute(
+                "SELECT COUNT(*) AS n FROM aurora_creation_jobs WHERE owner_digest=%s AND state IN ('queued','running')",
+                (owner,),
+            ).fetchone()["n"]
+            if int(active) >= int(max_active):
+                raise OverflowError("Your creation queue is full. Wait for an active job to finish.")
+            db.execute("""
+                INSERT INTO aurora_creation_jobs
+                (job_id,owner_digest,state,request_json,title,engine_type,created_at,updated_at,expires_at)
+                VALUES (%s,%s,'queued',%s::jsonb,%s,%s,%s,%s,%s)
+            """, (job_id, owner, json.dumps(request_data, ensure_ascii=False),
+                  str(title)[:200], str(engine_type)[:40], now, now, now+self.retention_seconds))
+        return job_id
+
+    def claim(self, job_id: str) -> dict[str, Any] | None:
+        now = time.time()
+        with self._connect() as db:
+            row = db.execute("""
+                UPDATE aurora_creation_jobs SET state='running',updated_at=%s,
+                    attempts=attempts+1,lease_token=NULL,lease_owner='inline',lease_expires_at=NULL
+                WHERE job_id=%s AND state='queued' RETURNING request_json
+            """, (now, job_id)).fetchone()
+        if not row:
+            return None
+        payload = row["request_json"]
+        return payload if isinstance(payload, dict) else json.loads(payload)
+
+    def claim_next(self, worker_id: str, lease_seconds: int = 180) -> dict[str, Any] | None:
+        now, token = time.time(), uuid.uuid4().hex
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT job_id,request_json FROM aurora_creation_jobs
+                WHERE state='queued' AND expires_at>%s
+                ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+            """, (now,)).fetchone()
+            if not row:
+                return None
+            changed = db.execute("""
+                UPDATE aurora_creation_jobs SET state='running',updated_at=%s,
+                    attempts=attempts+1,lease_token=%s,lease_owner=%s,lease_expires_at=%s
+                WHERE job_id=%s AND state='queued'
+                RETURNING job_id
+            """, (now, token, str(worker_id)[:120], now+max(30,int(lease_seconds)), row["job_id"])).fetchone()
+            if not changed:
+                return None
+        payload = row["request_json"]
+        if not isinstance(payload, dict):
+            payload = json.loads(payload)
+        return {"job_id": row["job_id"], "payload": payload,
+                "lease_token": token, "worker_id": str(worker_id)[:120]}
+
+    def heartbeat(self, job_id: str, lease_token: str, lease_seconds: int = 180) -> bool:
+        now = time.time()
+        with self._connect() as db:
+            row = db.execute("""
+                UPDATE aurora_creation_jobs SET lease_expires_at=%s,updated_at=%s
+                WHERE job_id=%s AND state='running' AND lease_token=%s
+                RETURNING job_id
+            """, (now+max(30,int(lease_seconds)), now, job_id, lease_token)).fetchone()
+        return row is not None
+
+    def recover_expired_leases(self) -> int:
+        now = time.time()
+        with self._connect() as db:
+            rows = db.execute("""
+                UPDATE aurora_creation_jobs SET state='failed',updated_at=%s,
+                    error='The worker lease expired before the job completed.',
+                    lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
+                WHERE state='running' AND lease_token IS NOT NULL AND lease_expires_at<=%s
+                RETURNING job_id
+            """, (now, now)).fetchall()
+        return len(rows)
+
+    def complete(self, job_id: str, result_path: str, filename: str, media_type: str,
+                 size_bytes: int, provider: str | None, artifact_status: str,
+                 duration_ms: int, lease_token: str | None = None) -> bool:
+        path = Path(result_path).resolve()
+        if not path.is_relative_to(self.output_dir) or not path.is_file():
+            raise ValueError("Job artifact path is outside the managed output directory.")
+        now = time.time()
+        with self._connect() as db:
+            row = db.execute("""
+                UPDATE aurora_creation_jobs SET state='completed',updated_at=%s,result_path=%s,
+                    filename=%s,media_type=%s,size_bytes=%s,provider=%s,artifact_status=%s,
+                    duration_ms=%s,error=NULL,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
+                WHERE job_id=%s AND state='running'
+                  AND ((lease_token IS NULL AND %s IS NULL) OR lease_token=%s)
+                RETURNING job_id
+            """, (now,str(path),str(filename)[:255],str(media_type)[:120],int(size_bytes),
+                  (provider or "")[:100],str(artifact_status)[:40],int(duration_ms),
+                  job_id,lease_token,lease_token)).fetchone()
+        return row is not None
+
+    def fail(self, job_id: str, error: str, lease_token: str | None = None) -> bool:
+        with self._connect() as db:
+            row = db.execute("""
+                UPDATE aurora_creation_jobs SET state='failed',updated_at=%s,error=%s,
+                    lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
+                WHERE job_id=%s AND state='running'
+                  AND ((lease_token IS NULL AND %s IS NULL) OR lease_token=%s)
+                RETURNING job_id
+            """, (time.time(),str(error)[:500],job_id,lease_token,lease_token)).fetchone()
+        return row is not None
+
+    def fail_queued(self, job_id: str, error: str) -> None:
+        with self._connect() as db:
+            db.execute("""
+                UPDATE aurora_creation_jobs SET state='failed',updated_at=%s,error=%s
+                WHERE job_id=%s AND state='queued'
+            """, (time.time(),str(error)[:500],job_id))
+
+    def cancel(self, owner_id: str, job_id: str) -> bool:
+        with self._connect() as db:
+            row = db.execute("""
+                UPDATE aurora_creation_jobs SET state='cancelled',updated_at=%s
+                WHERE job_id=%s AND owner_digest=%s AND state='queued' RETURNING job_id
+            """, (time.time(),job_id,self._owner_digest(owner_id))).fetchone()
+        return row is not None
+
+    def fail_interrupted(self) -> int:
+        with self._connect() as db:
+            rows = db.execute("""
+                UPDATE aurora_creation_jobs SET state='failed',updated_at=%s,
+                    error='The server restarted before this job completed.'
+                WHERE state='running' AND lease_token IS NULL RETURNING job_id
+            """, (time.time(),)).fetchall()
+        return len(rows)
+
+    def queued_ids(self) -> list[str]:
+        with self._connect() as db:
+            rows = db.execute("SELECT job_id FROM aurora_creation_jobs WHERE state='queued' ORDER BY created_at").fetchall()
+        return [row["job_id"] for row in rows]
+
+    @staticmethod
+    def _public_row(row: dict[str, Any]) -> dict[str, Any]:
+        result = dict(row)
+        for key in ("owner_digest","request_json","lease_token","lease_owner","lease_expires_at"):
+            result.pop(key, None)
+        for key in ("created_at","updated_at","expires_at"):
+            if result.get(key) is not None:
+                result[key] = int(result[key])
+        return result
+
+    def get(self, owner_id: str, job_id: str) -> dict[str, Any] | None:
+        self.purge_expired()
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM aurora_creation_jobs WHERE job_id=%s AND owner_digest=%s",
+                             (job_id,self._owner_digest(owner_id))).fetchone()
+        return self._public_row(row) if row else None
+
+    def get_download(self, owner_id: str, job_id: str) -> dict[str, Any] | None:
+        row = self.get(owner_id, job_id)
+        if not row or row["state"] != "completed" or not row.get("result_path"):
+            return None
+        path = Path(row["result_path"]).resolve()
+        if not path.is_relative_to(self.output_dir) or not path.is_file():
+            return None
+        return {**row,"result_path":str(path)}
+
+    def queue_snapshot(self) -> dict[str, Any]:
+        now = time.time()
+        with self._connect() as db:
+            rows = db.execute("SELECT state,COUNT(*) AS n FROM aurora_creation_jobs WHERE state IN ('queued','running') GROUP BY state").fetchall()
+            oldest = db.execute("SELECT MIN(created_at) AS oldest FROM aurora_creation_jobs WHERE state='queued'").fetchone()["oldest"]
+        counts = {row["state"]:int(row["n"]) for row in rows}
+        return {"queued":counts.get("queued",0),"running":counts.get("running",0),
+                "oldest_queued_seconds":max(0,int(now-oldest)) if oldest else 0}
+
+    def usage(self, owner_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT state,COUNT(*) AS jobs,COALESCE(SUM(size_bytes),0) AS bytes
+                FROM aurora_creation_jobs WHERE owner_digest=%s GROUP BY state
+            """, (self._owner_digest(owner_id),)).fetchall()
+        states = {row["state"]:{"jobs":int(row["jobs"]),"artifact_bytes":int(row["bytes"])} for row in rows}
+        return {"queued":states.get("queued",{}).get("jobs",0),"running":states.get("running",{}).get("jobs",0),
+                "completed":states.get("completed",{}).get("jobs",0),"failed":states.get("failed",{}).get("jobs",0),
+                "artifact_bytes":sum(x["artifact_bytes"] for x in states.values()),
+                "retention_hours":self.retention_seconds//3600}
+
+    def event_details(self, job_id: str) -> dict[str, str] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT owner_digest,title,engine_type,state FROM aurora_creation_jobs WHERE job_id=%s",
+                             (job_id,)).fetchone()
+        return {"owner_digest":row["owner_digest"],"title":row["title"],
+                "engine_type":row["engine_type"],"state":row["state"]} if row else None
