@@ -10,6 +10,8 @@ Configuration (all optional, via environment variables):
     AURORA_RETENTION_MINUTES  stale staged files are purged at startup (default 60)
     AURORA_IMAGE_PROVIDERS    provider order, e.g. "huggingface,pollinations"
     HF_TOKEN                  enables the Hugging Face FLUX image provider
+    GROQ_API_KEY              enables the Groq planner provider
+    GEMINI_API_KEY            enables the Gemini planner provider
     LOG_LEVEL                 default INFO
 """
 
@@ -30,8 +32,10 @@ from typing import Any, Dict
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from core.ai_planner import plan_blueprint
 from core.runtime import (
     RateLimiter,
     env_int,
@@ -41,7 +45,7 @@ from core.runtime import (
     safe_unlink,
 )
 from core.validator import ValidationError
-from schemas import CreationRequest
+from schemas import CreationRequest, EngineType
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -50,7 +54,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # --------------------------------------------------------------------------- engines
 # Engines are loaded one by one so a missing optional dependency (for example
@@ -62,9 +66,10 @@ ENGINE_SPECS: Dict[str, tuple] = {
     "design": ("engines.design", "DesignEngine"),
     "image": ("engines.image", "ImageEngine"),
     "video": ("engines.video", "VideoEngine"),
+    "code": ("engines.code_app", "CodeAppEngine"),
 }
 # How many builds of each kind may run at once (protects small free-tier servers).
-ENGINE_CONCURRENCY = {"video": 1, "image": 3}
+ENGINE_CONCURRENCY = {"video": 1, "image": 3, "code": 3}
 DEFAULT_CONCURRENCY = 6
 
 ENGINES: Dict[str, Any] = {}
@@ -88,8 +93,10 @@ MIME_TYPES = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pdf": "application/pdf",
     ".png": "image/png",
     ".mp4": "video/mp4",
+    ".zip": "application/zip",
 }
 
 API_KEY = os.getenv("AURORA_API_KEY", "").strip()
@@ -108,8 +115,8 @@ app = FastAPI(
     title="AURORA Creation Engine",
     description=(
         "Hybrid modular backend: independent specialist engines (spreadsheet, "
-        "presentation, document, design, image, video) built on a shared core "
-        "for math, rendering, and validation."
+        "presentation, document, design, image, video, code) built on a shared core "
+        "for math, rendering, validation, and multi-provider AI planning."
     ),
     version=VERSION,
 )
@@ -121,6 +128,14 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=EXPOSED_HEADERS,
 )
+
+
+class SmartRequest(BaseModel):
+    """Plain-English request that the AI planner turns into a blueprint."""
+
+    engine_type: EngineType
+    prompt: str = Field(min_length=1, max_length=2000)
+    theme: Dict[str, Any] | None = None
 
 
 @app.middleware("http")
@@ -161,7 +176,7 @@ def _client_ip(request: Request) -> str:
 
 
 def guard(request: Request) -> None:
-    """Optional API-key check plus per-IP rate limiting for the create endpoint."""
+    """Optional API-key check plus per-IP rate limiting for the create endpoints."""
     if API_KEY:
         supplied = request.headers.get("x-api-key", "")
         if not hmac.compare_digest(supplied.encode(), API_KEY.encode()):
@@ -173,6 +188,70 @@ def guard(request: Request) -> None:
             detail="Rate limit exceeded. Please wait a moment and try again.",
             headers={"Retry-After": str(LIMITER.retry_after(ip))},
         )
+
+
+def _render_artifact(
+    engine_type: str, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None
+) -> FileResponse:
+    """Shared build path used by both /create and /smart-create."""
+    engine = ENGINES.get(engine_type)
+    if engine is None:
+        if engine_type in UNAVAILABLE:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Engine '{engine_type}' is unavailable on this server: {UNAVAILABLE[engine_type]}",
+            )
+        raise HTTPException(status_code=400, detail=f"Unknown engine_type: {engine_type}")
+
+    slot = SLOTS[engine_type]
+    if not slot.acquire(timeout=2):
+        raise HTTPException(
+            status_code=503,
+            detail=f"The {engine_type} engine is busy. Try again in a few seconds.",
+            headers={"Retry-After": "10"},
+        )
+
+    started = time.perf_counter()
+    temp_path: Path | None = None
+    final_path: Path | None = None
+    try:
+        temp_path = Path(engine.build(title, data, theme))
+        # Derive the suffix from the actual artifact, not engine.extension, so a
+        # multi-format engine (e.g. DOCX/PDF) never races on shared state.
+        suffix = temp_path.suffix or engine.extension
+        final_path = OUTPUT_DIR / f"{make_slug(title)}_{uuid.uuid4().hex[:8]}{suffix}"
+        # shutil.move (unlike os.replace) also works across filesystems, e.g. /tmp -> /app.
+        shutil.move(str(temp_path), str(final_path))
+        size = final_path.stat().st_size
+        provider = getattr(engine, "last_provider", None)
+    except ValidationError as exc:
+        safe_unlink(temp_path)
+        safe_unlink(final_path)
+        raise HTTPException(status_code=422, detail=f"Validation failed: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Engine '%s' failed", engine_type)
+        safe_unlink(temp_path)
+        safe_unlink(final_path)
+        raise HTTPException(status_code=500, detail=f"Engine error: {type(exc).__name__}: {exc}") from exc
+    finally:
+        slot.release()
+
+    headers = {
+        "X-Aurora-Engine": engine_type,
+        "X-Aurora-Duration-Ms": str(int((time.perf_counter() - started) * 1000)),
+        "X-Aurora-File-Size-Bytes": str(size),
+    }
+    if provider:
+        headers["X-Aurora-Provider"] = provider
+
+    return FileResponse(
+        path=final_path,
+        media_type=MIME_TYPES.get(suffix, "application/octet-stream"),
+        filename=final_path.name,
+        headers=headers,
+        # Files are one-shot downloads, so remove them once they've been sent.
+        background=BackgroundTask(safe_unlink, final_path),
+    )
 
 
 # --------------------------------------------------------------------------- routes
@@ -194,70 +273,33 @@ def health() -> dict:
         "unavailable": UNAVAILABLE,
         "auth_required": bool(API_KEY),
         "image_provider_hf": bool(os.getenv("HF_TOKEN")),
+        "planner_groq": bool(os.getenv("GROQ_API_KEY")),
+        "planner_gemini": bool(os.getenv("GEMINI_API_KEY")),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
 @app.post("/api/v1/create")
 def create(request: CreationRequest, _: None = Depends(guard)) -> FileResponse:
-    engine = ENGINES.get(request.engine_type)
-    if engine is None:
-        if request.engine_type in UNAVAILABLE:
-            raise HTTPException(
-                status_code=503,
-                detail=f"Engine '{request.engine_type}' is unavailable on this server: "
-                f"{UNAVAILABLE[request.engine_type]}",
-            )
-        raise HTTPException(status_code=400, detail=f"Unknown engine_type: {request.engine_type}")
+    return _render_artifact(request.engine_type, request.title, request.data, request.theme)
 
-    slot = SLOTS[request.engine_type]
-    if not slot.acquire(timeout=2):
+
+@app.post("/api/v1/smart-create")
+def smart_create(req: SmartRequest, _: None = Depends(guard)) -> FileResponse:
+    planned = plan_blueprint(req.engine_type, req.prompt)
+    if planned and "data" in planned:
+        title = planned.get("title") or req.prompt[:120]
+        data = planned["data"]
+    elif req.engine_type == "image":
+        # Image needs no structured blueprint; the prompt is enough.
+        title = req.prompt[:120]
+        data = {"prompt": req.prompt}
+    else:
         raise HTTPException(
             status_code=503,
-            detail=f"The {request.engine_type} engine is busy. Try again in a few seconds.",
-            headers={"Retry-After": "10"},
+            detail="AI planner could not generate a blueprint. Check provider keys or quotas.",
         )
-
-    started = time.perf_counter()
-    temp_path: Path | None = None
-    final_path: Path | None = None
-    try:
-        temp_path = Path(engine.build(request.title, request.data, request.theme))
-        final_path = OUTPUT_DIR / f"{make_slug(request.title)}_{uuid.uuid4().hex[:8]}{engine.extension}"
-        # shutil.move (unlike os.replace) also works across filesystems, e.g. /tmp -> /app.
-        shutil.move(str(temp_path), str(final_path))
-        size = final_path.stat().st_size
-        provider = getattr(engine, "last_provider", None)
-    except ValidationError as exc:
-        safe_unlink(temp_path)
-        safe_unlink(final_path)
-        raise HTTPException(status_code=422, detail=f"Validation failed: {exc}") from exc
-    except Exception as exc:  # noqa: BLE001
-        log.exception("Engine '%s' failed", request.engine_type)
-        safe_unlink(temp_path)
-        safe_unlink(final_path)
-        raise HTTPException(
-            status_code=500, detail=f"Engine error: {type(exc).__name__}: {exc}"
-        ) from exc
-    finally:
-        slot.release()
-
-    headers = {
-        "X-Aurora-Engine": request.engine_type,
-        "X-Aurora-Duration-Ms": str(int((time.perf_counter() - started) * 1000)),
-        "X-Aurora-File-Size-Bytes": str(size),
-    }
-    if provider:
-        headers["X-Aurora-Provider"] = provider
-
-    return FileResponse(
-        path=final_path,
-        media_type=MIME_TYPES.get(engine.extension, "application/octet-stream"),
-        filename=final_path.name,
-        headers=headers,
-        # Files are one-shot downloads, so remove them once they've been sent.
-        background=BackgroundTask(safe_unlink, final_path),
-    )
+    return _render_artifact(req.engine_type, title, data, req.theme)
 
 
 if __name__ == "__main__":
