@@ -191,16 +191,21 @@ def _video(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
     match = re.search(r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b", prompt, flags=re.I)
     requested = int(round(float(match.group(1)))) if match else 12
-    total_duration = max(6, min(requested, 360))
-    quotient, remainder = divmod(total_duration, 3)
-    durations = [quotient + (1 if index < remainder else 0) for index in range(3)]
+    total_duration = max(2, min(requested, 90))
+    scene_count = min(3, max(1, (total_duration + 29) // 30), max(1, total_duration // 2))
+    quotient, remainder = divmod(total_duration, scene_count)
+    durations = [quotient + (1 if index < remainder else 0) for index in range(scene_count)]
+    templates = [
+        (f"Cinematic opening visual introducing {subject}, premium lighting and clean composition",
+         f"Welcome. This is {subject}. Discover a new way to turn ideas into useful results."),
+        (f"Showcase montage representing the main features of {subject}, polished motion graphics",
+         "Explore the tools, creative workflows and practical capabilities designed to help you get things done."),
+        (f"Confident closing hero shot for {subject}, elegant title treatment and clear call to action",
+         "Your next idea starts here. Thank you for being part of the journey."),
+    ]
     scenes = [
-        {"prompt": f"Cinematic opening visual introducing {subject}, premium lighting and clean composition",
-         "narration": f"Welcome. This is {subject}. Discover a new way to turn ideas into useful results.", "duration": durations[0]},
-        {"prompt": f"Showcase montage representing the main features of {subject}, polished motion graphics",
-         "narration": "Explore the tools, creative workflows and practical capabilities designed to help you get things done.", "duration": durations[1]},
-        {"prompt": f"Confident closing hero shot for {subject}, elegant title treatment and clear call to action",
-         "narration": "Your next idea starts here. Thank you for being part of the journey.", "duration": durations[2]}
+        {"prompt": templates[index][0], "narration": templates[index][1], "duration": durations[index]}
+        for index in range(scene_count)
     ]
     return {
         "engine_type": "video", "title": subject[:100],
@@ -208,6 +213,7 @@ def _video(prompt: str) -> dict[str, Any]:
         "planning_provider": "local-router", "planning_fallback": True,
         "duration_notice": f"Planned scene duration totals {total_duration} seconds. Rendering mode depends on the configured video provider."
     }
+
 def _code(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
     title = subject[:80].title()
