@@ -62,7 +62,11 @@ class WebhookStore:
         with self._connect() as db:rows=db.execute("SELECT subscription_id,target_url,created_at,active FROM webhook_subscriptions WHERE owner_digest=? ORDER BY created_at DESC",(self.owner_digest(owner),)).fetchall()
         return [{"subscription_id":r["subscription_id"],"url":r["target_url"],"created_at":int(r["created_at"]),"active":bool(r["active"])} for r in rows]
     def delete_subscription(self,owner,sid):
-        with self._connect() as db:cur=db.execute("UPDATE webhook_subscriptions SET active=0 WHERE subscription_id=? AND owner_digest=? AND active=1",(sid,self.owner_digest(owner)))
+        with self._connect() as db:
+            cur=db.execute("UPDATE webhook_subscriptions SET active=0 WHERE subscription_id=? AND owner_digest=? AND active=1",(sid,self.owner_digest(owner)))
+            if cur.rowcount == 1:
+                db.execute("""UPDATE webhook_outbox SET state='dead',last_error='Webhook subscription was disabled.',updated_at=?
+                    WHERE subscription_id=? AND state IN ('queued','retry')""",(time.time(),sid))
         return cur.rowcount==1
     def enqueue(self,owner_digest,event_key,event_type,data):
         now=time.time();payload={"id":uuid.uuid4().hex,"type":event_type,"created_at":int(now),"data":data}
@@ -90,6 +94,26 @@ class WebhookStore:
     def mark_failed(self,did,attempts,error,status=None):
         now=time.time();terminal=attempts>=self.MAX_ATTEMPTS;delay=min(300,2**min(attempts,8))
         with self._connect() as db:db.execute("UPDATE webhook_outbox SET state=?,next_attempt_at=?,last_status=?,last_error=?,updated_at=? WHERE delivery_id=? AND state='sending'",("dead" if terminal else "retry",now+delay,status,error[:240],now,did))
+
+    def list_deliveries(self,owner,limit=50):
+        with self._connect() as db:
+            rows=db.execute("""SELECT o.delivery_id,o.subscription_id,o.event_type,o.state,o.attempts,
+                o.next_attempt_at,o.created_at,o.updated_at,o.last_status,o.last_error
+                FROM webhook_outbox o JOIN webhook_subscriptions s ON s.subscription_id=o.subscription_id
+                WHERE s.owner_digest=? ORDER BY o.created_at DESC LIMIT ?""",
+                (self.owner_digest(owner),max(1,min(100,int(limit))))).fetchall()
+        return [dict(row) for row in rows]
+
+    def retry_dead(self,owner,delivery_id):
+        now=time.time()
+        with self._connect() as db:
+            cur=db.execute("""UPDATE webhook_outbox SET state='queued',attempts=0,next_attempt_at=?,
+                last_status=NULL,last_error=NULL,updated_at=? WHERE delivery_id=? AND state='dead'
+                AND subscription_id IN (SELECT subscription_id FROM webhook_subscriptions
+                    WHERE owner_digest=? AND active=1)""",
+                (now,now,delivery_id,self.owner_digest(owner)))
+        return cur.rowcount==1
+
     def outbox_counts(self):
         with self._connect() as db:rows=db.execute("SELECT state,COUNT(*) n FROM webhook_outbox GROUP BY state").fetchall()
         return {r["state"]:int(r["n"]) for r in rows}

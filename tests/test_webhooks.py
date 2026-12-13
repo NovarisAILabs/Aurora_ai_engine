@@ -89,3 +89,60 @@ def test_failed_delivery_is_scheduled_for_retry(tmp_path, monkeypatch):
     monkeypatch.setattr("core.webhooks.build_opener", lambda *args: Opener())
     assert deliver_one(store)
     assert store.outbox_counts() == {"retry": 1}
+
+
+
+def test_job_state_and_webhook_outbox_commit_atomically(tmp_path):
+    from core.jobs import JobStore
+    from core.webhooks import WebhookStore
+
+    state = tmp_path / "shared.sqlite3"
+    output = tmp_path / "output"
+    output.mkdir()
+    jobs = JobStore(state, output)
+    hooks = WebhookStore(state, {"hooks.example.com"})
+    sub = hooks.create_subscription("tenant:atomic", "https://hooks.example.com/events")
+    job = jobs.create("tenant:atomic", {"engine_type": "document"}, "Atomic report", "document")
+    assert jobs.claim(job) == {"engine_type": "document"}
+    artifact = output / "atomic.txt"
+    artifact.write_text("verified", encoding="utf-8")
+    jobs.complete(job, str(artifact), artifact.name, "text/plain", artifact.stat().st_size, "local", "generated", 5)
+    counts = hooks.outbox_counts()
+    assert counts == {"queued": 1}
+    item = hooks.claim_due()
+    assert item["subscription_id"] == sub["subscription_id"]
+    assert item["event_type"] == "job.completed"
+    assert item["payload"]["data"]["state"] == "completed"
+
+
+def test_job_failure_and_restart_emit_webhook_events_in_same_store(tmp_path):
+    from core.jobs import JobStore
+    from core.webhooks import WebhookStore
+
+    state = tmp_path / "shared.sqlite3"
+    output = tmp_path / "output"
+    output.mkdir()
+    jobs = JobStore(state, output)
+    hooks = WebhookStore(state, {"hooks.example.com"})
+    hooks.create_subscription("tenant:atomic", "https://hooks.example.com/events")
+    job = jobs.create("tenant:atomic", {"engine_type": "document"}, "Interrupted", "document")
+    jobs.claim(job)
+    assert jobs.fail_interrupted() == 1
+    item = hooks.claim_due()
+    assert item["event_type"] == "job.failed"
+    assert item["payload"]["data"]["state"] == "failed"
+
+
+def test_tenant_can_list_and_retry_only_own_dead_webhook_deliveries(tmp_path):
+    store = WebhookStore(tmp_path / "hooks.sqlite3", {"hooks.example.com"})
+    store.create_subscription("tenant:a", "https://hooks.example.com/events")
+    store.create_subscription("tenant:b", "https://hooks.example.com/events")
+    store.enqueue(store.owner_digest("tenant:a"), "job-4:job.failed", "job.failed", {"job_id": "job-4"})
+    item = store.claim_due()
+    store.mark_failed(item["delivery_id"], store.MAX_ATTEMPTS, "permanent failure", 500)
+    listed = store.list_deliveries("tenant:a")
+    assert len(listed) == 1 and listed[0]["state"] == "dead"
+    assert store.list_deliveries("tenant:b") == []
+    assert not store.retry_dead("tenant:b", item["delivery_id"])
+    assert store.retry_dead("tenant:a", item["delivery_id"])
+    assert store.list_deliveries("tenant:a")[0]["state"] == "queued"
