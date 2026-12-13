@@ -47,6 +47,7 @@ class ImageEngine:
         self._providers: Dict[str, Callable[..., Optional[bytes]]] = {
             "fal": self._fetch_fal,
             "pollinations_v2": self._fetch_pollinations_v2,
+            "huggingface_providers": self._fetch_hf_providers,
             "huggingface": self._fetch_hf_inference,
             "diffusers": self._fetch_local_diffusers,
             "pollinations": self._fetch_pollinations,
@@ -111,7 +112,7 @@ class ImageEngine:
             return 1024
 
     def _provider_order(self) -> List[str]:
-        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "fal,diffusers,pollinations_v2,huggingface,pollinations")
+        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "fal,huggingface_providers,diffusers,pollinations_v2,huggingface,pollinations")
         order = [p.strip().lower() for p in configured.split(",") if p.strip().lower() in self._providers]
         return order or ["pollinations", "huggingface"]
 
@@ -238,6 +239,34 @@ class ImageEngine:
         if resp is not None and "image" in resp.headers.get("Content-Type", "") and len(resp.content) > 1024:
             return resp.content
         return None
+
+    def _fetch_hf_providers(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
+        """Use Hugging Face's unified Inference Providers router (auto-failover)."""
+        token = os.getenv("HF_TOKEN")
+        if not token:
+            return None
+        if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"} or not getattr(self._local, "allow_paid_inference", False):
+            return None
+        try:
+            from huggingface_hub import InferenceClient
+            client = InferenceClient(
+                provider=os.getenv("AURORA_HF_IMAGE_PROVIDER", "auto"),
+                api_key=token,
+                timeout=int(os.getenv("AURORA_HF_IMAGE_TIMEOUT", "180")),
+            )
+            image = client.text_to_image(
+                prompt,
+                model=os.getenv("AURORA_HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell"),
+                width=min(width, 1024),
+                height=min(height, 1024),
+                seed=seed,
+            )
+            output = io.BytesIO()
+            image.save(output, format="PNG")
+            return output.getvalue()
+        except Exception as exc:  # noqa: BLE001 - provider failures allow fallback
+            log.warning("Hugging Face Inference Providers image generation failed (%s)", type(exc).__name__)
+            return None
 
     def _fetch_hf_inference(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
         token = os.getenv("HF_TOKEN")
