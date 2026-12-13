@@ -254,7 +254,7 @@ class JobStore:
         """Mark jobs interrupted by a prior process shutdown; never pretend they resumed."""
         now = time.time()
         with self._connection() as db:
-            rows = db.execute("SELECT job_id FROM creation_jobs WHERE state='running'").fetchall()
+            rows = db.execute("SELECT job_id FROM creation_jobs WHERE state='running' AND lease_token IS NULL").fetchall()
             cursor = db.execute(
                 """UPDATE creation_jobs SET state='failed', updated_at=?,
                    error='The server restarted before this job completed.',
