@@ -54,25 +54,52 @@ def _document(prompt: str) -> dict[str, Any]:
 
 def _presentation(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
-    slides = [
-        ("Introducing the project", [f"What {subject} is", "The problem it is designed to solve", "Who it is designed to help"]),
-        ("The user experience", ["Start with a clear request", "Choose the required output or workflow", "Review and download the completed result"]),
-        ("Core capabilities", ["Document and presentation creation", "Visual design, charts and image workflows", "Video and software project workflows"]),
-        ("How the system works", ["Understand the request", "Route it to a specialist engine", "Generate, validate and package the artifact"]),
-        ("Quality and trust", ["Validate the output before delivery", "Show the real provider and generation method", "Never label a placeholder as a completed AI result"]),
-        ("Roadmap and next steps", ["Improve reliability and provider availability", "Expand integrations and automation", "Measure quality using real user tasks"])
-    ]
+    wants_visuals = any(word in prompt.lower() for word in ("image", "images", "picture", "pictures", "photo", "photos", "visual"))
+    is_aurora = "aurora" in prompt.lower()
+    if is_aurora:
+        slides = [
+            ("Introducing AURORA Creation Engine", ["A standalone creation platform with specialist engines", "Turn natural-language requests into validated deliverables", "Use it directly or connect through its versioned API"]),
+            ("One platform, specialist engines", ["Documents and PDF reports", "Spreadsheets, presentations and data charts", "Design, image, video and software project workflows"]),
+            ("Documents and productivity", ["Create structured DOCX and PDF documents", "Build spreadsheets with data and formulas", "Generate presentations with speaker notes and native slide transitions"]),
+            ("Visual creation", ["Create banners, posters and charts", "Generate requested images through configured image providers", "Place generated visuals into supported documents and presentations"]),
+            ("Video and software workflows", ["Create motion-based video and narrated scenes", "Genuine AI video depends on an available approved video provider", "Package responsive web and software project source files"]),
+            ("Independent API platform", ["Use the Creation Engine without the AURORA Personal Intelligence app", "Connect other applications through the HTTP API and OpenAPI schema", "Validate outputs and disclose the actual provider and generation method"]),
+            ("Built around trust and quality", ["Validate artifacts before delivery", "Keep paid inference disabled unless explicitly approved", "Show clear errors when a provider is unavailable"]),
+            ("What comes next", ["Expand research, automation and integration capabilities", "Add SDKs, webhooks and durable asynchronous jobs", "Measure quality against real user tasks before declaring features production-ready"])
+        ]
+        visuals = [
+            {"prompt": "Premium cinematic hero image for AURORA Creation Engine, abstract luminous aurora ribbons flowing through a sophisticated digital creative workspace, deep navy and teal palette, no text, widescreen 16:9", "caption": "AURORA Creation Engine"},
+            {"prompt": "Editorial still life of professional documents, spreadsheets and presentation slides on a clean modern desk, sophisticated lighting, no readable text, widescreen 16:9", "caption": "Documents and productivity"},
+            {"prompt": "High-end creative studio showing digital illustration, abstract graphic design and image-generation canvases, vibrant but refined composition, no text, widescreen 16:9", "caption": "Visual creation"},
+            {"prompt": "Cinematic video editing timeline beside a modern responsive web development workspace, polished dark interface, no readable text, widescreen 16:9", "caption": "Video and software workflows"}
+        ]
+        for index, visual in zip((0, 2, 3, 4), visuals):
+            slides[index] = (slides[index][0], slides[index][1], visual)
+    else:
+        slides = [
+            ("Introducing the project", [f"What {subject} is", "The problem it is designed to solve", "Who it is designed to help"]),
+            ("The user experience", ["Start with a clear request", "Choose the required output or workflow", "Review and download the completed result"]),
+            ("Core capabilities", ["Define the main capabilities", "Explain the value of each capability", "Show how the workflows fit together"]),
+            ("How the system works", ["Understand the request", "Route it to a specialist engine", "Generate, validate and package the artifact"]),
+            ("Quality and trust", ["Validate the output before delivery", "Show the real provider and generation method", "Disclose limitations and unavailable services"]),
+            ("Roadmap and next steps", ["Confirm the requirements", "Prioritise the next capabilities", "Measure quality using real user tasks"])
+        ]
+        if wants_visuals:
+            slides[0] = (slides[0][0], slides[0][1], {"prompt": f"Professional cinematic hero visual representing {subject}, polished editorial composition, no text, widescreen 16:9", "caption": subject})
+    slide_data = []
+    for item in slides:
+        title, bullets = item[0], item[1]
+        spec = {"title": title, "bullets": bullets, "notes": f"Present this section clearly. Confirm all product-specific claims about {subject} before presenting."}
+        if len(item) > 2 and wants_visuals or (is_aurora and len(item) > 2):
+            spec["images"] = [item[2]]
+        slide_data.append(spec)
     return {
         "engine_type": "presentation",
-        "title": subject[:100].title(),
-        "data": {"subtitle": "Project launch overview", "slides": [
-            {"title": title, "bullets": bullets, "notes": f"Present this section clearly. Confirm all product-specific claims about {subject} before presenting."}
-            for title, bullets in slides
-        ]},
+        "title": "AURORA Creation Engine Launch" if is_aurora else subject[:100].title(),
+        "data": {"subtitle": "Independent creation platform", "transition": "fade", "slides": slide_data},
         "planning_provider": "local-router",
         "planning_fallback": True
     }
-
 
 def _design(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
