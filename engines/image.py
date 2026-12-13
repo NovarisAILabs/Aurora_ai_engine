@@ -155,7 +155,7 @@ class ImageEngine:
         """Optional queued GPU inference through fal; requires FAL_API_KEY and may be billable."""
         if not (os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")):
             return None
-        model = os.getenv("AURORA_FAL_IMAGE_MODEL", "fal-ai/flux/schnell")
+        model = os.getenv("AURORA_FAL_IMAGE_MODEL", "fal-ai/flux-1/schnell")
         ratio = width / max(height, 1)
         if 0.9 <= ratio <= 1.1:
             image_size = "square_hd"
