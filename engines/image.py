@@ -181,6 +181,8 @@ class ImageEngine:
         token = os.getenv("POLLINATIONS_API_KEY")
         if not token:
             return None
+        if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"} or not getattr(self._local, "allow_paid_inference", False):
+            return None
         model = os.getenv("AURORA_POLLINATIONS_IMAGE_MODEL", "black-forest-labs/flux.1-schnell")
         url = f"https://gen.pollinations.ai/image/{urllib.parse.quote(prompt, safe='')}"
         params = {
@@ -240,6 +242,8 @@ class ImageEngine:
     def _fetch_hf_inference(self, prompt: str, width: int, height: int, seed: int) -> Optional[bytes]:
         token = os.getenv("HF_TOKEN")
         if not token:
+            return None
+        if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"} or not getattr(self._local, "allow_paid_inference", False):
             return None
         model = os.getenv("HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
         url = f"https://router.huggingface.co/hf-inference/models/{model}"
