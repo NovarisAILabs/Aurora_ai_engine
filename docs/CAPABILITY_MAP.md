@@ -16,7 +16,7 @@ This map describes the current platform contract. Capability families are not al
 | Audio and speech | Partial | Standalone MP3 speech synthesis and approval-gated audio transcription |
 | Multimodal intelligence | Partial | Image/video upload and inspection paths |
 | Communication and support | Partial | Retrieval-only answers from caller-supplied support knowledge; no persistent chatbot or ticketing connector |
-| API and integration | Available | HTTP API, OpenAPI, tenant-key support, provider catalogue, Python/Node SDKs, stateless MCP JSON-RPC and tenant-scoped signed HTTPS webhook delivery with durable retries |
+| API and integration | Available | HTTP API, OpenAPI, tenant-key support, provider catalogue, Python/Node SDKs, stateless MCP JSON-RPC and tenant-scoped signed HTTPS webhook delivery with transactional job-state outbox, durable retries and manual retry controls |
 | Education and learning | Partial | Lesson scaffolds and source-grounded practice prompts; no adaptive tutor or curriculum verification |
 | Business and operations | Available | KPI change analysis from supplied figures, reports, charts and spreadsheets; no CRM/ERP connectors |
 | Translation and language intelligence | Partial | Local plus provider-fallback language identification, provider-backed text/batch translation, and TXT/DOCX/PDF upload translation into DOCX/PDF; language coverage depends on provider/pair |

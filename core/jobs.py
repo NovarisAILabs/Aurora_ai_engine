@@ -83,6 +83,52 @@ class JobStore:
             db.execute("CREATE INDEX IF NOT EXISTS idx_creation_jobs_expiry ON creation_jobs(expires_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_creation_jobs_state ON creation_jobs(state, created_at)")
 
+
+    @staticmethod
+    def _queue_webhook_event(db: sqlite3.Connection, job_id: str, event_type: str) -> None:
+        """Insert lifecycle events in the same SQLite transaction as job state changes."""
+        exists = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='webhook_subscriptions'"
+        ).fetchone()
+        if not exists:
+            return
+        job = db.execute(
+            "SELECT owner_digest, title, engine_type, state FROM creation_jobs WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+        if not job:
+            return
+        subscriptions = db.execute(
+            "SELECT subscription_id FROM webhook_subscriptions WHERE owner_digest=? AND active=1",
+            (job["owner_digest"],),
+        ).fetchall()
+        if not subscriptions:
+            return
+        now = time.time()
+        event_type = str(event_type)
+        payload = {
+            "id": uuid.uuid4().hex,
+            "type": event_type,
+            "created_at": int(now),
+            "data": {
+                "job_id": job_id,
+                "title": job["title"],
+                "engine": job["engine_type"],
+                "state": job["state"],
+                "status_url": f"/api/v1/jobs/{job_id}",
+            },
+        }
+        event_key = f"{job_id}:{event_type}"
+        for subscription in subscriptions:
+            db.execute(
+                """INSERT OR IGNORE INTO webhook_outbox
+                   (delivery_id, subscription_id, event_key, event_type, payload_json, state,
+                    attempts, next_attempt_at, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?)""",
+                (uuid.uuid4().hex, subscription["subscription_id"], event_key, event_type,
+                 json.dumps(payload, ensure_ascii=False), now, now, now),
+            )
+
     def purge_expired(self) -> int:
         now = time.time()
         with self._connection() as db:
@@ -133,27 +179,33 @@ class JobStore:
         if not resolved.is_relative_to(self.output_dir) or not resolved.is_file():
             raise ValueError("Job artifact path is outside the managed output directory.")
         with self._connection() as db:
-            db.execute(
+            cursor = db.execute(
                 """UPDATE creation_jobs SET state='completed', updated_at=?, result_path=?, filename=?,
                    media_type=?, size_bytes=?, provider=?, artifact_status=?, duration_ms=?, error=NULL
                    WHERE job_id=? AND state='running'""",
                 (time.time(), str(resolved), filename[:255], media_type[:120], int(size_bytes),
                  (provider or "")[:100], artifact_status[:40], int(duration_ms), job_id),
             )
+            if cursor.rowcount == 1:
+                self._queue_webhook_event(db, job_id, "job.completed")
 
     def fail(self, job_id: str, error: str) -> None:
         with self._connection() as db:
-            db.execute(
+            cursor = db.execute(
                 "UPDATE creation_jobs SET state='failed', updated_at=?, error=? WHERE job_id=? AND state='running'",
                 (time.time(), str(error)[:500], job_id),
             )
+            if cursor.rowcount == 1:
+                self._queue_webhook_event(db, job_id, "job.failed")
 
     def fail_queued(self, job_id: str, error: str) -> None:
         with self._connection() as db:
-            db.execute(
+            cursor = db.execute(
                 "UPDATE creation_jobs SET state='failed', updated_at=?, error=? WHERE job_id=? AND state='queued'",
                 (time.time(), str(error)[:500], job_id),
             )
+            if cursor.rowcount == 1:
+                self._queue_webhook_event(db, job_id, "job.failed")
 
     def cancel(self, owner_id: str, job_id: str) -> bool:
         owner = self._owner_digest(owner_id)
@@ -163,18 +215,23 @@ class JobStore:
                    WHERE job_id=? AND owner_digest=? AND state='queued'""",
                 (time.time(), job_id, owner),
             )
+            if cursor.rowcount == 1:
+                self._queue_webhook_event(db, job_id, "job.cancelled")
         return cursor.rowcount == 1
 
     def fail_interrupted(self) -> int:
         """Mark jobs interrupted by a prior process shutdown; never pretend they resumed."""
         now = time.time()
         with self._connection() as db:
+            rows = db.execute("SELECT job_id FROM creation_jobs WHERE state='running'").fetchall()
             cursor = db.execute(
                 """UPDATE creation_jobs SET state='failed', updated_at=?,
                    error='The server restarted before this job completed.'
                    WHERE state='running'""",
                 (now,),
             )
+            for row in rows:
+                self._queue_webhook_event(db, row["job_id"], "job.failed")
         return cursor.rowcount
 
     def queued_ids(self) -> list[str]:
