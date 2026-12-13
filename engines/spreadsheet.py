@@ -51,7 +51,7 @@ class SpreadsheetEngine:
 
         visual_paths = []
         for idx, visual_spec in enumerate(normalize_image_specs(data.get("images"))):
-            visual_path = build_image_asset(visual_spec, f"{title}_visual_{idx + 1}", 640, 360, seed=200 + idx)
+            visual_path = build_image_asset(visual_spec, f"{title}_visual_{idx + 1}", 640, 360, seed=200 + idx, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
             visual_paths.append(visual_path)
             visual = XLImage(str(visual_path))
             visual.width = min(480, visual.width)
