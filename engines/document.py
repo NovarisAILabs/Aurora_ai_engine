@@ -22,8 +22,12 @@ class DocumentEngine:
     def build(self, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None) -> str:
         palette = {**THEME_DEFAULT, **(theme or {})}
         sections: List[Dict[str, Any]] = Validator.check_non_empty("data.sections", data.get("sections"))
+        if len(sections) > 200:
+            raise ValidationError("Documents are limited to 200 sections.")
 
         rows = data.get("table", {}).get("rows") if isinstance(data.get("table"), dict) else None
+        if rows and len(rows) > 10000:
+            raise ValidationError("Document tables are limited to 10,000 rows.")
         summary = MathEngine.summarize(MathEngine.extract_numbers(rows or [], data.get("value_key", "value")))
 
         fmt = str(data.get("format", "docx")).lower()
