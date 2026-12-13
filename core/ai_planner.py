@@ -11,6 +11,7 @@ import os
 import requests
 
 from core.blueprint_validator import blueprint_issue
+from core.router import route_creation
 
 logger = logging.getLogger("aurora.ai_planner")
 
@@ -200,11 +201,18 @@ def plan_blueprint(engine_type: str, user_prompt: str) -> dict | None:
         parsed["title"] = str(parsed.get("title") or user_prompt[:120])[:200]
         return parsed
 
-    if engine_type == "code":
-        logger.warning("Hosted planners unavailable; using deterministic local code starter")
-        return _local_code_blueprint(user_prompt)
+    # Keep creation usable during provider outages with an engine-valid,
+    # deterministic local blueprint. The provider is disclosed as local-router.
+    fallback = route_creation(engine_type, user_prompt)
+    if fallback is not None:
+        issue = blueprint_issue(engine_type, fallback.get("data"))
+        if issue:
+            logger.error("Local router returned invalid %s blueprint: %s", engine_type, issue)
+            return None
+        logger.warning("Hosted planners unavailable; using local router for %s", engine_type)
+        return fallback
 
-    logger.error("All AI providers failed validation for engine_type=%r", engine_type)
+    logger.error("All planners failed and no local route exists for engine_type=%r", engine_type)
     return None
 
 
