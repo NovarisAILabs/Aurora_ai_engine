@@ -23,7 +23,7 @@ def _check_mcp() -> dict[str, Any]:
             "details":{"protocol_version":(init or {}).get("result",{}).get("protocolVersion"),"tool_count":len(names),"required_tools_present":sorted(required & names)}}
 
 def _check_capability_catalogue() -> dict[str, Any]:
-    items = capability_snapshot(set()).get("capabilities", [])
+    items = capability_snapshot({"spreadsheet","presentation","document","design","image","video","code"}).get("capabilities", [])
     ids = [item.get("id") for item in items]
     return {"passed":len(items)==16 and len(set(ids))==16 and all(item.get("status") in {"available","partial","planned","degraded"} for item in items),
             "details":{"capability_count":len(items),"unique_ids":len(set(ids))}}
