@@ -23,7 +23,15 @@ class JobStore:
         self.output_dir = Path(output_dir).resolve()
         self.retention_seconds = max(1, retention_hours) * 3600
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.database_path.parent.chmod(0o700)
+        except OSError:
+            pass
         self._initialize()
+        try:
+            self.database_path.chmod(0o600)
+        except OSError:
+            pass
 
     @staticmethod
     def _owner_digest(owner_id: str) -> str:
