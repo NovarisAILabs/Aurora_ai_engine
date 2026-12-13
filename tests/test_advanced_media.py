@@ -21,7 +21,9 @@ def test_document_embeds_multiple_section_images(tmp_path, monkeypatch):
 
     def fake_build(spec, title, width, height, allow_paid_inference=False):
         calls.append(spec)
-        return image_path
+        generated = tmp_path / f"generated-{len(calls)}.png"
+        Image.new("RGB", (320, 180), "navy").save(generated)
+        return generated
 
     monkeypatch.setattr(document, "build_image_asset", fake_build)
     output = document.DocumentEngine().build(
