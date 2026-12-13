@@ -262,7 +262,9 @@ class VideoEngine:
 
     def _build_hf_video(self, title: str, data: dict) -> Path | None:
         """Generate MP4 through Hugging Face's unified, auto-routed provider API."""
-        token = os.getenv("HF_TOKEN")
+        # Prefer the dedicated inference credential while preserving HF_TOKEN
+        # as a backwards-compatible fallback for existing deployments.
+        token = os.getenv("HF_TOKEN2") or os.getenv("HF_TOKEN")
         if not token:
             return None
         if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"} or not data.get("allow_paid_inference"):
