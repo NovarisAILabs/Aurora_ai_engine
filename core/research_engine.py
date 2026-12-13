@@ -39,7 +39,7 @@ def configured_research_providers() -> list[str]:
 
 def _clean_result(provider: str, item: dict[str, Any]) -> dict[str, Any] | None:
     title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()[:400]
-    url = str(item.get("url") or "").strip()[:2048]
+    url = str(item.get("url") or item.get("link") or "").strip()[:2048]
     snippet = re.sub(r"\s+", " ", str(item.get("content") or item.get("description") or item.get("snippet") or "")).strip()[:2500]
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.netloc or not title or not url:
