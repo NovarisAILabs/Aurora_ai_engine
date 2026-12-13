@@ -67,9 +67,8 @@ def test_image_roundtrip_is_png_and_reports_provider(monkeypatch):
     for name in list(engine._providers):
         monkeypatch.setitem(engine._providers, name, lambda *a, **k: None)
     res = client.post("/api/v1/create", json={"engine_type": "image", "title": "amoeba", "data": {"prompt": "amoeba"}})
-    assert res.status_code == 200, res.text
-    assert res.content[:4] == b"\x89PNG"
-    assert res.headers["x-aurora-provider"] == "local-fallback"
+    assert res.status_code == 422, res.text
+    assert "No placeholder was created" in res.json()["detail"]
 
 
 def test_engine_errors_are_json_not_plain_text(monkeypatch):
