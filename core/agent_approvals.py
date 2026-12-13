@@ -54,8 +54,12 @@ class AgentApprovalStore:
     def get(self, owner: str, approval_id: str):
         with self._connect() as db:
             self._purge(db)
-            row=db.execute("SELECT approval_id,goal,state,created_at,updated_at,expires_at,job_id FROM agent_approvals WHERE approval_id=? AND owner_digest=?",(approval_id,self._owner(owner))).fetchone()
-        return self._public(row) if row else None
+            row=db.execute("SELECT approval_id,goal,request_json,state,created_at,updated_at,expires_at,job_id FROM agent_approvals WHERE approval_id=? AND owner_digest=?",(approval_id,self._owner(owner))).fetchone()
+        if not row:
+            return None
+        result = self._public(row)
+        result["request"] = json.loads(row["request_json"])
+        return result
 
     def approve(self, owner: str, approval_id: str):
         with self._connect() as db:
