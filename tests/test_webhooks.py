@@ -145,3 +145,21 @@ def test_tenant_can_list_and_retry_only_own_dead_webhook_deliveries(tmp_path):
     assert not store.retry_dead("tenant:b", item["delivery_id"])
     assert store.retry_dead("tenant:a", item["delivery_id"])
     assert store.list_deliveries("tenant:a")[0]["state"] == "queued"
+
+
+
+def test_legacy_webhook_database_migrates_idempotently(tmp_path):
+    old_path = tmp_path / "webhooks.sqlite3"
+    new_path = tmp_path / "creation_jobs.sqlite3"
+    old = WebhookStore(old_path, {"hooks.example.com"})
+    created = old.create_subscription("tenant:migrate", "https://hooks.example.com/events")
+    digest = old.owner_digest("tenant:migrate")
+    old.enqueue(digest, "job-legacy:job.completed", "job.completed", {"job_id": "job-legacy"})
+
+    new = WebhookStore(new_path, {"hooks.example.com"})
+    first = new.migrate_from(old_path)
+    second = new.migrate_from(old_path)
+    assert first == {"subscriptions": 1, "deliveries": 1}
+    assert second == {"subscriptions": 0, "deliveries": 0}
+    assert new.list_subscriptions("tenant:migrate")[0]["subscription_id"] == created["subscription_id"]
+    assert new.outbox_counts() == {"queued": 1}

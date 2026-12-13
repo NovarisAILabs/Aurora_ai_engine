@@ -125,6 +125,11 @@ AGENT_APPROVALS = AgentApprovalStore(
 )
 WEBHOOK_ALLOWED_HOSTS = {host.strip().lower() for host in os.getenv("AURORA_WEBHOOK_ALLOWED_HOSTS", "").split(",") if host.strip()}
 WEBHOOK_STORE = WebhookStore(STATE_DIR / "creation_jobs.sqlite3", allowed_hosts=WEBHOOK_ALLOWED_HOSTS)
+LEGACY_WEBHOOK_DB = STATE_DIR / "webhooks.sqlite3"
+if LEGACY_WEBHOOK_DB.exists():
+    migrated_webhooks = WEBHOOK_STORE.migrate_from(LEGACY_WEBHOOK_DB)
+    if any(migrated_webhooks.values()):
+        log.info("Migrated legacy webhook state: %s", migrated_webhooks)
 WEBHOOK_STOP = threading.Event()
 WEBHOOK_THREAD: threading.Thread | None = None
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, min(8, env_int("AURORA_JOB_WORKERS", 2))))

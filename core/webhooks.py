@@ -68,6 +68,35 @@ class WebhookStore:
                 db.execute("""UPDATE webhook_outbox SET state='dead',last_error='Webhook subscription was disabled.',updated_at=?
                     WHERE subscription_id=? AND state IN ('queued','retry')""",(time.time(),sid))
         return cur.rowcount==1
+
+    def migrate_from(self, source_path):
+        """Idempotently migrate the prior standalone webhook database into the shared job DB."""
+        source = Path(source_path)
+        if not source.exists() or source.resolve() == self.database_path.resolve():
+            return {"subscriptions": 0, "deliveries": 0}
+        with self._connect() as db:
+            db.execute("ATTACH DATABASE ? AS legacy_webhooks", (str(source.resolve()),))
+            tables = {row["name"] for row in db.execute(
+                "SELECT name FROM legacy_webhooks.sqlite_master WHERE type='table'"
+            ).fetchall()}
+            if "webhook_subscriptions" not in tables or "webhook_outbox" not in tables:
+                return {"subscriptions": 0, "deliveries": 0}
+            subscriptions = db.execute(
+                """INSERT OR IGNORE INTO main.webhook_subscriptions
+                   (subscription_id,owner_digest,target_url,signing_secret,created_at,active)
+                   SELECT subscription_id,owner_digest,target_url,signing_secret,created_at,active
+                   FROM legacy_webhooks.webhook_subscriptions"""
+            ).rowcount
+            deliveries = db.execute(
+                """INSERT OR IGNORE INTO main.webhook_outbox
+                   (delivery_id,subscription_id,event_key,event_type,payload_json,state,attempts,
+                    next_attempt_at,created_at,updated_at,last_status,last_error)
+                   SELECT delivery_id,subscription_id,event_key,event_type,payload_json,state,attempts,
+                    next_attempt_at,created_at,updated_at,last_status,last_error
+                   FROM legacy_webhooks.webhook_outbox"""
+            ).rowcount
+        return {"subscriptions": max(0, subscriptions), "deliveries": max(0, deliveries)}
+
     def enqueue(self,owner_digest,event_key,event_type,data):
         now=time.time();payload={"id":uuid.uuid4().hex,"type":event_type,"created_at":int(now),"data":data}
         with self._connect() as db:
