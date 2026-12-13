@@ -24,7 +24,6 @@ import json
 import logging
 import os
 import shutil
-import tempfile
 import zipfile
 import threading
 import time
