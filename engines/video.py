@@ -316,7 +316,7 @@ class VideoEngine:
 
             client = Client(space, token=token, verbose=False)
             result = client.predict(
-                None, None, prompt, float(duration), "Text-to-Video",
+                None, None, prompt, float(duration), "Image-to-Video",
                 False, int(data.get("seed", 42)), True, 512, 768, None,
                 api_name=api_name,
             )
