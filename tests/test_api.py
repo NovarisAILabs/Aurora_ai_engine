@@ -221,6 +221,7 @@ def test_runtime_metrics_endpoint_exposes_bounded_aggregate_data():
     body = response.json()
     assert isinstance(body["total_requests"], int)
     assert isinstance(body["total_server_errors"], int)
-    assert body["in_flight"] == 0
+    # The metrics request itself is still in flight while its snapshot is built.
+    assert body["in_flight"] >= 1
     assert "/ops/metrics" in body["routes"]
     assert "query" not in response.text.lower()
