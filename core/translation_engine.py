@@ -255,3 +255,50 @@ def translate_batch(texts: list[str], target_language: str, source_language: str
         futures = [pool.submit(translate_text, text, target_language, source_language) for text in texts]
         results = [{"index": index, **future.result()} for index, future in enumerate(futures)]
     return {"count": len(results), "results": results}
+
+
+
+def extract_document_text(filename: str, content: bytes) -> str:
+    """Extract bounded plain text from TXT, DOCX or PDF input for translation."""
+    from io import BytesIO
+
+    name = str(filename or "").lower()
+    if not content or len(content) > 8 * 1024 * 1024:
+        raise ValueError("Upload a non-empty document no larger than 8 MB.")
+    if name.endswith(".txt"):
+        try:
+            extracted = content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Text uploads must use UTF-8 encoding.") from exc
+    elif name.endswith(".docx"):
+        try:
+            from docx import Document
+            document = Document(BytesIO(content))
+            parts = [paragraph.text for paragraph in document.paragraphs if paragraph.text.strip()]
+            for table in document.tables:
+                for row in table.rows:
+                    parts.append(" | ".join(cell.text.strip() for cell in row.cells if cell.text.strip()))
+            extracted = "\\n".join(parts)
+        except Exception as exc:
+            raise ValueError("The uploaded DOCX file could not be read.") from exc
+    elif name.endswith(".pdf"):
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(BytesIO(content), strict=False)
+            if len(reader.pages) > 100:
+                raise ValueError("PDF translation is limited to 100 pages.")
+            extracted = "\\n".join((page.extract_text() or "") for page in reader.pages)
+        except ImportError as exc:
+            raise TranslationUnavailable("PDF text extraction is not installed on this server.") from exc
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("The uploaded PDF file could not be read.") from exc
+    else:
+        raise ValueError("Supported translation uploads are .txt, .docx and text-based .pdf files.")
+    extracted = extracted.strip()
+    if not extracted:
+        raise ValueError("No selectable text was found. Scanned PDFs and image-only documents need OCR before translation.")
+    if len(extracted) > MAX_TEXT_CHARS:
+        raise ValueError(f"Extracted text exceeds the {MAX_TEXT_CHARS}-character translation limit.")
+    return extracted
