@@ -88,3 +88,58 @@ def test_video_scene_overlay_creates_valid_png(tmp_path):
             assert rendered.size == (320, 180)
     finally:
         overlay.unlink(missing_ok=True)
+
+
+
+def test_pdf_embeds_multiple_section_images(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_build(spec, title, width, height, allow_paid_inference=False):
+        calls.append(spec)
+        generated = tmp_path / f"pdf-image-{len(calls)}.png"
+        Image.new("RGB", (320, 180), "navy").save(generated)
+        return generated
+
+    monkeypatch.setattr(document, "build_image_asset", fake_build)
+    output = document.DocumentEngine().build(
+        "PDF image report",
+        {"format": "pdf", "sections": [{
+            "heading": "Gallery",
+            "images": [
+                {"prompt": "first image", "caption": "First visual"},
+                {"prompt": "second image", "caption": "Second visual"},
+            ],
+        }]},
+        None,
+    )
+    try:
+        assert len(calls) == 2
+        assert Path(output).read_bytes().startswith(b"%PDF-")
+    finally:
+        Path(output).unlink(missing_ok=True)
+        assert all(not (tmp_path / f"pdf-image-{index}.png").exists() for index in (1, 2))
+
+
+def test_pdf_preserves_legacy_single_image_field(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_build(spec, title, width, height, allow_paid_inference=False):
+        calls.append(spec)
+        generated = tmp_path / "legacy-pdf-image.png"
+        Image.new("RGB", (320, 180), "navy").save(generated)
+        return generated
+
+    monkeypatch.setattr(document, "build_image_asset", fake_build)
+    output = document.DocumentEngine().build(
+        "Legacy PDF image",
+        {"format": "pdf", "sections": [{
+            "heading": "Legacy",
+            "image_prompt": "single existing image",
+        }]},
+        None,
+    )
+    try:
+        assert calls == ["single existing image"]
+        assert Path(output).read_bytes().startswith(b"%PDF-")
+    finally:
+        Path(output).unlink(missing_ok=True)
