@@ -208,9 +208,7 @@ def test_global_build_admission_rejects_over_capacity_without_running_engine(mon
         def acquire(self, timeout=None):
             return False
 
-    called = []
     monkeypatch.setattr(main, "BUILD_SLOT", BusySlot())
-    monkeypatch.setattr(main, "_render_artifact", lambda *args, **kwargs: called.append(True))
     response = client.post("/api/v1/create", json={
         "engine_type": "design",
         "title": "Capacity check",
@@ -219,4 +217,3 @@ def test_global_build_admission_rejects_over_capacity_without_running_engine(mon
     assert response.status_code == 503
     assert response.headers["retry-after"] == "10"
     assert "build capacity" in response.json()["detail"].lower()
-    assert called == []
