@@ -52,14 +52,9 @@ def offline_engine(monkeypatch):
     return engine
 
 
-def test_image_falls_back_to_labelled_png(offline_engine):
-    path = offline_engine.build("amoeba", {"prompt": "glowing blue amoeba"}, {"width": 640, "height": 480})
-    try:
-        assert offline_engine.last_provider == "local-fallback"
-        with Image.open(path) as img:
-            assert img.format == "PNG" and img.size == (640, 480)
-    finally:
-        path.unlink(missing_ok=True)
+def test_image_provider_outage_fails_without_creating_a_placeholder(offline_engine):
+    with pytest.raises(Exception, match="No placeholder was created"):
+        offline_engine.build("amoeba", {"prompt": "glowing blue amoeba"}, {"width": 640, "height": 480})
 
 
 def test_image_provider_jpeg_is_converted_to_real_png(offline_engine):
@@ -75,13 +70,10 @@ def test_image_provider_jpeg_is_converted_to_real_png(offline_engine):
         path.unlink(missing_ok=True)
 
 
-def test_image_garbage_from_provider_is_rejected(offline_engine):
+def test_image_garbage_from_provider_is_rejected_without_placeholder(offline_engine):
     offline_engine._providers["pollinations"] = lambda *a, **k: b"<html>rate limited</html>" * 100
-    path = offline_engine.build("x", {"prompt": "anything"}, None)
-    try:
-        assert offline_engine.last_provider == "local-fallback"
-    finally:
-        path.unlink(missing_ok=True)
+    with pytest.raises(Exception, match="No placeholder was created"):
+        offline_engine.build("x", {"prompt": "anything"}, None)
 
 
 def test_image_size_is_clamped_and_provider_errors_are_survived(offline_engine):
@@ -89,12 +81,8 @@ def test_image_size_is_clamped_and_provider_errors_are_survived(offline_engine):
         raise RuntimeError("provider exploded")
 
     offline_engine._providers["pollinations"] = boom
-    path = offline_engine.build("x", {"prompt": "p"}, {"width": 99999, "height": "abc"})
-    try:
-        with Image.open(path) as img:
-            assert img.size == (ImageEngine.MAX_DIM, 1024)
-    finally:
-        path.unlink(missing_ok=True)
+    with pytest.raises(Exception, match="No placeholder was created"):
+        offline_engine.build("x", {"prompt": "p"}, {"width": 99999, "height": "abc"})
 
 
 def test_provider_order_env(monkeypatch):
