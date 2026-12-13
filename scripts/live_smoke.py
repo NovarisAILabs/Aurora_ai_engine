@@ -198,13 +198,17 @@ def run_case(base_url: str, timeout: int, case: tuple[str, str, dict[str, Any], 
 
 
 def run_workflow(base_url: str, timeout: int) -> tuple[str, int, str]:
-    payload = {
-        "title": "AURORA workflow smoke test",
-        "tasks": [
-            {"engine_type": "design", "title": "Workflow banner", "data": {"kind": "banner", "message": "Workflow passed"}},
-            {"engine_type": "document", "title": "Workflow brief", "data": {"sections": [{"heading": "Workflow check", "paragraphs": ["The workflow produced this document."]}]}},
-        ],
-    }
+    """Exercise the maximum six-artifact workflow and verify every bundled file."""
+    tasks = [
+        {"engine_type": "design", "title": "Workflow banner", "data": {"kind": "banner", "message": "Workflow passed"}},
+        {"engine_type": "document", "title": "Workflow brief", "data": {"format": "docx", "sections": [{"heading": "Workflow check", "paragraphs": ["The workflow produced this document."]}]}},
+        {"engine_type": "spreadsheet", "title": "Workflow data", "data": {"rows": [{"category": "A", "value": 3}, {"category": "B", "value": 7}], "category_key": "category", "value_key": "value"}},
+        {"engine_type": "presentation", "title": "Workflow slides", "data": {"slides": [{"title": "Workflow", "bullets": ["Plan", "Build", "Validate"]}]}},
+        {"engine_type": "code", "title": "Workflow source", "data": {"files": [{"path": "index.html", "content": "<h1>AURORA workflow</h1>"}, {"path": "README.md", "content": "# Workflow source"}]}},
+        {"engine_type": "document", "title": "Workflow PDF", "data": {"format": "pdf", "sections": [{"heading": "PDF check", "paragraphs": ["PDF workflow artifact."]}]}},
+    ]
+    expected_kinds = ["png", "docx", "xlsx", "pptx", "zip", "pdf"]
+    payload = {"title": "AURORA six-artifact acceptance", "tasks": tasks}
     request = urllib.request.Request(
         f"{base_url.rstrip('/')}/api/v1/workflow-create",
         data=json.dumps(payload).encode("utf-8"),
@@ -217,17 +221,36 @@ def run_workflow(base_url: str, timeout: int) -> tuple[str, int, str]:
             body = response.read()
             if response.headers.get("X-Aurora-Engine") != "workflow":
                 raise ValueError("Workflow response is missing its engine header.")
-            if response.headers.get("X-Aurora-Artifact-Count") != "2":
-                raise ValueError("Workflow response did not report two artifacts.")
+            if response.headers.get("X-Aurora-Artifact-Count") != str(len(tasks)):
+                raise ValueError("Workflow response did not report all six artifacts.")
             validate_artifact("zip", body)
             with zipfile.ZipFile(io.BytesIO(body)) as archive:
-                manifest = json.loads(archive.read("manifest.json"))
-                if manifest.get("status") != "completed" or len(manifest.get("artifacts", [])) != 2:
-                    raise ValueError("Workflow manifest is incomplete.")
                 if archive.testzip():
                     raise ValueError("Workflow bundle failed ZIP integrity validation.")
+                names = set(archive.namelist())
+                if "manifest.json" not in names:
+                    raise ValueError("Workflow bundle is missing manifest.json.")
+                manifest = json.loads(archive.read("manifest.json"))
+                artifacts = manifest.get("artifacts", [])
+                if manifest.get("status") != "completed" or len(artifacts) != len(tasks):
+                    raise ValueError("Workflow manifest is incomplete.")
+                if [item.get("engine") for item in artifacts] != [task["engine_type"] for task in tasks]:
+                    raise ValueError("Workflow manifest engine order does not match the requested tasks.")
+                artifact_names = [item.get("file") for item in artifacts]
+                if len(set(artifact_names)) != len(tasks) or set(artifact_names) != names - {"manifest.json"}:
+                    raise ValueError("Workflow archive entries do not exactly match the manifest.")
+                for item, kind in zip(artifacts, expected_kinds):
+                    filename = item.get("file", "")
+                    if not filename.endswith("." + kind):
+                        raise ValueError(f"Workflow artifact has unexpected extension: {filename}.")
+                    artifact_body = archive.read(filename)
+                    if item.get("size_bytes") != len(artifact_body):
+                        raise ValueError(f"Workflow manifest size mismatch for {filename}.")
+                    if item.get("paid_inference_approved") is not False:
+                        raise ValueError(f"Workflow unexpectedly enabled paid inference for {filename}.")
+                    validate_artifact(kind, artifact_body)
             elapsed = int((time.monotonic() - started) * 1000)
-            return "PASS", len(body), f"workflow bundle ({elapsed} ms)"
+            return "PASS", len(body), f"six-artifact workflow bundle ({elapsed} ms)"
     except urllib.error.HTTPError as exc:
         detail = exc.read(2000).decode("utf-8", "replace")
         raise RuntimeError(f"workflow returned HTTP {exc.code}: {detail}") from exc
