@@ -63,4 +63,4 @@ def test_code_zip_still_accepts_valid_source_package() -> None:
 
 def test_zip_rejects_corrupt_container() -> None:
     with pytest.raises(ValueError, match="readable ZIP"):
-        validate_artifact("zip", b"PK\\x03\\x04" + b"x" * 100)
+        validate_artifact("zip", b"PK\x03\x04" + b"x" * 100)
