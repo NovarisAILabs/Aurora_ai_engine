@@ -104,6 +104,22 @@ class AuroraClient:
     def download_job(self, job_id: str) -> Artifact:
         return self._artifact(self._request("GET", f"/api/v1/jobs/{job_id}/download"))
 
+    def translate(self, text: str, target_language: str, source_language: str = "auto") -> dict[str, Any]:
+        return self._request("POST", "/api/v1/translate", json={
+            "text": text, "target_language": target_language, "source_language": source_language,
+        }).json()
+
+    def detect_language(self, text: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/translate/detect", json={"text": text}).json()
+
+    def translation_languages(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/translate/languages").json()
+
+    def transcribe_audio(self, media_ref: str, allow_paid_inference: bool = False) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/audio/transcribe", data={
+            "media_ref": media_ref, "allow_paid_inference": str(allow_paid_inference).lower(),
+        }).json()
+
     def research(self, query: str, max_results: int = 10) -> dict[str, Any]:
         return self._request(
             "POST", "/api/v1/research/search",
