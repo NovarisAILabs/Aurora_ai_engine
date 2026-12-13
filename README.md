@@ -308,3 +308,19 @@ Example video scene:
   }
 }
 ```
+
+
+## Media understanding and reusable references
+
+AURORA exposes a separate media-reference pipeline for uploads that need to be reused across multiple creation steps:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/media/upload` | Upload an image, audio, or video (20 MB maximum) and receive an opaque `media_ref`. |
+| `POST /api/v1/media/inspect` | Inspect image dimensions/format/approximate color or audio/video technical metadata. Optional image captioning requires explicit paid-inference approval. |
+| `POST /api/v1/media/image-to-image` | Transform a referenced image using the configured Hugging Face image-to-image model. Both request-level and server-level paid-inference approval are mandatory. |
+| `POST /api/v1/media/image-to-video` | Create a local motion-clip from a referenced image, with a prompt lower-third. This is a lightweight Ken Burns-style motion render, not generative video synthesis. |
+
+References are UUIDs, not file paths or URLs. They expire after six hours, are limited to uploads of 20 MB, and are stored under the service's temporary media directory. The service never fetches arbitrary user-supplied media URLs. Image inspection without a vision model reports technical properties only; it does not claim semantic understanding. Audio/video inspection reports ffprobe metadata when available. Speech transcription, full video scene understanding, and semantic audio analysis are not yet included in this media-reference API.
+
+For image captioning, configure `HF_TOKEN2` (or `HF_TOKEN`) and optionally `AURORA_HF_VISION_MODEL` / `AURORA_HF_VISION_PROVIDER`. Image-to-image uses `AURORA_HF_IMAGE_TO_IMAGE_MODEL` (default `timbrooks/instruct-pix2pix`). These hosted inference paths remain disabled unless `AURORA_ALLOW_PAID_INFERENCE=true` and the request explicitly sets `allow_paid_inference=true`.
