@@ -154,3 +154,26 @@ def test_explicit_detection_prefers_configured_provider_over_local_guess(monkeyp
     result = engine.detect_language("E kaaro, bawo ni gbogbo yin se wa loni?", prefer_provider=True)
     assert result["language"] == "yo"
     assert result["method"] == "google-translation-detect"
+
+def test_translation_reports_provider_detection_when_it_overrides_local_guess(monkeypatch):
+    monkeypatch.setenv("GOOGLE_TRANSLATE_API_KEY", "test-key")
+    monkeypatch.delenv("DEEPL_API_KEY", raising=False)
+    monkeypatch.delenv("LIBRETRANSLATE_URL", raising=False)
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
+    monkeypatch.setattr(engine, "detect_language", lambda text: {"language": "en", "confidence": 0.91, "method": "langdetect"})
+    monkeypatch.setattr(engine, "_translate_google", lambda *args: {"text": "Hello", "detected_source_language": "es"})
+    result = engine.translate_text("Hola, buenos días", "fr", "auto")
+    assert result["source_language"] == "es"
+    assert result["source_language_detection"]["method"] == "google-translation-provider"
+    assert result["source_language_detection"]["local_guess"]["language"] == "en"
+
+
+def test_explicit_source_language_is_not_overridden_by_provider_detection(monkeypatch):
+    monkeypatch.setenv("GOOGLE_TRANSLATE_API_KEY", "test-key")
+    monkeypatch.delenv("DEEPL_API_KEY", raising=False)
+    monkeypatch.delenv("LIBRETRANSLATE_URL", raising=False)
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
+    monkeypatch.setattr(engine, "_translate_google", lambda *args: {"text": "Bonjour", "detected_source_language": "en"})
+    result = engine.translate_text("Bonjour", "en", "fr")
+    assert result["source_language"] == "fr"
+    assert result["source_language_detection"]["method"] == "provided"
