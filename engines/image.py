@@ -112,9 +112,13 @@ class ImageEngine:
             return 1024
 
     def _provider_order(self) -> List[str]:
-        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "fal,huggingface_providers,diffusers,pollinations_v2,huggingface,pollinations")
+        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "pollinations,huggingface,huggingface_providers,diffusers,pollinations_v2,fal")
         order = [p.strip().lower() for p in configured.split(",") if p.strip().lower() in self._providers]
-        return order or ["pollinations", "huggingface"]
+        # Keep the unauthenticated fallback reachable even when deployment config
+        # lists only keyed providers. Hosted providers retain their paid-use gates.
+        if "pollinations" not in order:
+            order.append("pollinations")
+        return order or ["pollinations"]
 
     @staticmethod
     def _to_png(raw: bytes) -> Optional[bytes]:
