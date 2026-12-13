@@ -173,7 +173,7 @@ def test_hf_zerogpu_video_requires_explicit_enable(monkeypatch):
 
 def test_hf_zerogpu_video_generates_and_validates_mp4(monkeypatch, tmp_path):
     calls = {}
-    media = b"\\x00\\x00\\x00\\x18ftyp" + (b"v" * 6000)
+    media = bytes([0, 0, 0, 24]) + b"ftyp" + (b"v" * 6000)
 
     class FakeClient:
         def __init__(self, space, **kwargs):
@@ -201,7 +201,7 @@ def test_hf_zerogpu_video_generates_and_validates_mp4(monkeypatch, tmp_path):
         assert calls["api"] == "/generate_video"
         assert calls["args"][2] == "A red kite flying over a beach"
         assert calls["args"][3] == 6.0
-        assert calls["args"][4] == "Text-to-Video"
+        assert calls["args"][4] == "Image-to-Video"
     finally:
         if output:
             output.unlink(missing_ok=True)
