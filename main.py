@@ -138,6 +138,7 @@ class SmartRequest(BaseModel):
     engine_type: EngineType
     prompt: str = Field(min_length=1, max_length=2000)
     theme: Dict[str, Any] | None = None
+    allow_paid_inference: bool = False
 
     @model_validator(mode="after")
     def enforce_payload_limit(self):
@@ -206,9 +207,11 @@ def guard(request: Request) -> None:
 
 
 def _render_artifact(
-    engine_type: str, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None
+    engine_type: str, title: str, data: Dict[str, Any], theme: Dict[str, Any] | None,
+    allow_paid_inference: bool = False,
 ) -> FileResponse:
     """Shared build path used by both /create and /smart-create."""
+    data = {**data, "allow_paid_inference": bool(allow_paid_inference)}
     engine = ENGINES.get(engine_type)
     if engine is None:
         if engine_type in UNAVAILABLE:
@@ -291,11 +294,12 @@ def health() -> dict:
         "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
         "auth_required": bool(API_KEY),
         "image_provider_hf": bool(os.getenv("HF_TOKEN")),
-        "image_provider_fal": bool(os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")),
+        "image_provider_fal": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() in {"1", "true", "yes"}),
         "image_provider_pollinations": bool(os.getenv("POLLINATIONS_API_KEY")),
         "image_provider_local": bool(os.getenv("AURORA_LOCAL_IMAGE_MODEL")),
         "video_provider": os.getenv("AURORA_VIDEO_PROVIDER", "local"),
-        "video_provider_fal_configured": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_VIDEO_PROVIDER", "local").lower() == "fal"),
+        "video_provider_fal_configured": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() in {"1", "true", "yes"} and os.getenv("AURORA_VIDEO_PROVIDER", "local").lower() == "fal"),
+        "paid_inference_requires_request_approval": True,
         "planner_groq": bool(os.getenv("GROQ_API_KEY")),
         "planner_gemini": bool(os.getenv("GEMINI_API_KEY")),
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -304,7 +308,7 @@ def health() -> dict:
 
 @app.post("/api/v1/create")
 def create(request: CreationRequest, _: None = Depends(guard)) -> FileResponse:
-    return _render_artifact(request.engine_type, request.title, request.data, request.theme)
+    return _render_artifact(request.engine_type, request.title, request.data, request.theme, request.allow_paid_inference)
 
 
 @app.post("/api/v1/smart-create")
@@ -322,7 +326,7 @@ def smart_create(req: SmartRequest, _: None = Depends(guard)) -> FileResponse:
             status_code=503,
             detail="AI planner could not generate a blueprint. Check provider keys or quotas.",
         )
-    return _render_artifact(req.engine_type, title, data, req.theme)
+    return _render_artifact(req.engine_type, title, data, req.theme, req.allow_paid_inference)
 
 
 if __name__ == "__main__":
