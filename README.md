@@ -36,7 +36,8 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/health` | Liveness status + loaded engines |\n| GET | `/readyz` | Strict readiness gate; returns HTTP 503 if any required engine failed to load |
+| GET | `/health` | Liveness status + loaded engines |
+| GET | `/readyz` | Strict readiness gate; returns HTTP 503 if any required engine failed to load |
 | POST | `/api/v1/smart-create` | Turn a natural-language prompt into a generated artifact |
 | POST | `/api/v1/create` | Create a single file and return it as a download |
 | POST | `/api/v1/workflow-create` | Build up to six artifacts sequentially and download one ZIP bundle |
