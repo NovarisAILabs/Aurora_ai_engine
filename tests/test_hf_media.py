@@ -86,3 +86,20 @@ def test_pollinations_video_requires_explicit_paid_approval(monkeypatch):
     monkeypatch.delenv("AURORA_ALLOW_PAID_INFERENCE", raising=False)
     engine = VideoEngine()
     assert engine._build_pollinations_video("sample", {"allow_paid_inference": True}) is None
+
+
+
+def test_video_provider_chain_falls_through_to_huggingface(monkeypatch, tmp_path):
+    monkeypatch.delenv("AURORA_VIDEO_PROVIDER", raising=False)
+    monkeypatch.setenv("AURORA_VIDEO_PROVIDERS", "fal,huggingface_providers,local")
+    engine = VideoEngine()
+    output = tmp_path / "routed.mp4"
+    output.write_bytes(b"validated test fixture")
+    calls = []
+    monkeypatch.setattr(engine, "_build_fal_video", lambda *args: calls.append("fal") or None)
+    monkeypatch.setattr(engine, "_build_hf_video", lambda *args: calls.append("huggingface") or output)
+
+    result = engine.build("test", {"allow_paid_inference": True})
+    assert result == output
+    assert calls == ["fal", "huggingface"]
+    assert engine.last_provider == "huggingface-inference-providers"
