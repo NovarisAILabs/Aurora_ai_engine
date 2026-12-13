@@ -88,7 +88,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -133,6 +133,10 @@ if LEGACY_WEBHOOK_DB.exists():
 WEBHOOK_STOP = threading.Event()
 WEBHOOK_THREAD: threading.Thread | None = None
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, min(8, env_int("AURORA_JOB_WORKERS", 2))))
+JOB_DISPATCH_MODE = os.getenv("AURORA_JOB_DISPATCH_MODE", "inline").strip().lower()
+if JOB_DISPATCH_MODE not in {"inline", "external"}:
+    raise RuntimeError("AURORA_JOB_DISPATCH_MODE must be 'inline' or 'external'.")
+JOB_LEASE_SECONDS = max(30, env_int("AURORA_JOB_WORKER_LEASE_SECONDS", 180))
 log.info("Output dir: %s; job state dir: %s", OUTPUT_DIR, STATE_DIR)
 
 MIME_TYPES = {
@@ -857,7 +861,8 @@ def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
         engine_label = "workflow" if request_data.get("job_type") == "workflow" else str(request_data.get("engine_type"))
         job_id = JOB_STORE.create(owner, request_data, str(request_data.get("title") or record["goal"]), engine_label)
         AGENT_APPROVALS.mark_submitted(approval_id, job_id)
-        JOB_EXECUTOR.submit(_execute_async_job, job_id)
+        if JOB_DISPATCH_MODE == "inline":
+            JOB_EXECUTOR.submit(_execute_async_job, job_id)
     except Exception as exc:
         if job_id:
             JOB_STORE.fail_queued(job_id, "The approved task could not be handed to a worker.")
@@ -951,6 +956,8 @@ def readiness() -> JSONResponse:
             "missing_engines": missing,
             "workflow_create": ready,
             "paid_inference_default": False,
+            "job_dispatch_mode": JOB_DISPATCH_MODE,
+            "job_queue": JOB_STORE.queue_snapshot(),
         },
     )
 
@@ -963,6 +970,8 @@ def health() -> dict:
         "workflow_create": all(name in ENGINES for name in ENGINE_SPECS),
         "missing_engines": sorted(set(ENGINE_SPECS).difference(ENGINES)),
         "version": VERSION,
+        "job_dispatch_mode": JOB_DISPATCH_MODE,
+        "job_queue": JOB_STORE.queue_snapshot(),
         "engines": sorted(ENGINES.keys()),
         "engine_registry": REGISTRY.snapshot(),
         "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
@@ -1146,11 +1155,8 @@ def _webhook_dispatch_loop() -> None:
             WEBHOOK_STOP.wait(2.0)
 
 
-def _execute_async_job(job_id: str) -> None:
-    """Run a persisted creation task and leave its verified artifact for retrieval."""
-    payload = JOB_STORE.claim(job_id)
-    if payload is None:
-        return
+def _execute_claimed_job(job_id: str, payload: dict[str, Any], lease_token: str | None = None) -> None:
+    """Run a claimed task and commit its artifact only while its lease is owned."""
     artifact: Path | None = None
     completed = False
     try:
@@ -1189,7 +1195,7 @@ def _execute_async_job(job_id: str) -> None:
             raise RuntimeError("The engine did not return a managed, verified artifact.")
         size = artifact.stat().st_size
         headers = getattr(response, "headers", {})
-        JOB_STORE.complete(
+        completed = JOB_STORE.complete(
             job_id=job_id,
             result_path=str(artifact),
             filename=getattr(response, "filename", None) or artifact.name,
@@ -1198,16 +1204,23 @@ def _execute_async_job(job_id: str) -> None:
             provider=headers.get("x-aurora-provider"),
             artifact_status=headers.get("x-aurora-artifact-status", "generated"),
             duration_ms=int(headers.get("x-aurora-duration-ms", "0") or 0),
+            lease_token=lease_token,
         )
-        completed = True
     except HTTPException as exc:
-        JOB_STORE.fail(job_id, str(exc.detail))
+        JOB_STORE.fail(job_id, str(exc.detail), lease_token=lease_token)
     except Exception as exc:  # do not leak request data or secrets into job status
         log.exception("Async creation job failed [%s]", job_id)
-        JOB_STORE.fail(job_id, f"Creation failed ({type(exc).__name__}).")
+        JOB_STORE.fail(job_id, f"Creation failed ({type(exc).__name__}).", lease_token=lease_token)
     finally:
         if artifact is not None and not completed:
             safe_unlink(artifact)
+
+
+def _execute_async_job(job_id: str) -> None:
+    """Compatibility adapter for the built-in process-local executor."""
+    payload = JOB_STORE.claim(job_id)
+    if payload is not None:
+        _execute_claimed_job(job_id, payload)
 
 
 @app.on_event("startup")
@@ -1216,11 +1229,14 @@ def resume_creation_queue() -> None:
     global WEBHOOK_THREAD
     WEBHOOK_STOP.clear()
     JOB_STORE.purge_expired()
-    interrupted = JOB_STORE.fail_interrupted()
-    if interrupted:
-        log.warning("Marked %d interrupted creation jobs as failed", interrupted)
-    for queued_job in JOB_STORE.queued_ids():
-        JOB_EXECUTOR.submit(_execute_async_job, queued_job)
+    if JOB_DISPATCH_MODE == "inline":
+        interrupted = JOB_STORE.fail_interrupted()
+        if interrupted:
+            log.warning("Marked %d interrupted inline jobs as failed", interrupted)
+        for queued_job in JOB_STORE.queued_ids():
+            JOB_EXECUTOR.submit(_execute_async_job, queued_job)
+    else:
+        log.info("Creation jobs are queued for the external worker process.")
     if WEBHOOK_THREAD is None or not WEBHOOK_THREAD.is_alive():
         WEBHOOK_THREAD = threading.Thread(target=_webhook_dispatch_loop, name="aurora-webhook-dispatcher", daemon=True)
         WEBHOOK_THREAD.start()
@@ -1245,7 +1261,8 @@ def submit_creation_job(payload: AsyncCreationRequest, owner: str = Depends(guar
     except OverflowError as exc:
         raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
     try:
-        JOB_EXECUTOR.submit(_execute_async_job, job_id)
+        if JOB_DISPATCH_MODE == "inline":
+            JOB_EXECUTOR.submit(_execute_async_job, job_id)
     except RuntimeError as exc:
         JOB_STORE.fail_queued(job_id, "The creation worker pool is unavailable.")
         raise HTTPException(status_code=503, detail="The creation worker pool is unavailable.") from exc
@@ -1255,6 +1272,7 @@ def submit_creation_job(payload: AsyncCreationRequest, owner: str = Depends(guar
         "status_url": f"/api/v1/jobs/{job_id}",
         "download_url": f"/api/v1/jobs/{job_id}/download",
         "retention_hours": JOB_STORE.retention_seconds // 3600,
+        "dispatch_mode": JOB_DISPATCH_MODE,
     }
 
 

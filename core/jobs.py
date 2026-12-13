@@ -82,6 +82,10 @@ class JobStore:
             db.execute("CREATE INDEX IF NOT EXISTS idx_creation_jobs_owner ON creation_jobs(owner_digest, created_at DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_creation_jobs_expiry ON creation_jobs(expires_at)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_creation_jobs_state ON creation_jobs(state, created_at)")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(creation_jobs)").fetchall()}
+            for name, declaration in {"lease_token":"TEXT","lease_owner":"TEXT","lease_expires_at":"REAL","attempts":"INTEGER NOT NULL DEFAULT 0"}.items():
+                if name not in columns: db.execute(f"ALTER TABLE creation_jobs ADD COLUMN {name} {declaration}")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_creation_jobs_lease ON creation_jobs(state, lease_expires_at)")
 
 
     @staticmethod
@@ -162,41 +166,68 @@ class JobStore:
         return job_id
 
     def claim(self, job_id: str) -> dict[str, Any] | None:
-        now = time.time()
+        now=time.time()
         with self._connection() as db:
-            cursor = db.execute(
-                "UPDATE creation_jobs SET state='running', updated_at=? WHERE job_id=? AND state='queued'",
-                (now, job_id),
-            )
-            if cursor.rowcount != 1:
-                return None
-            row = db.execute("SELECT request_json FROM creation_jobs WHERE job_id=?", (job_id,)).fetchone()
+            cur=db.execute("UPDATE creation_jobs SET state='running',updated_at=?,attempts=attempts+1,lease_token=NULL,lease_owner='inline',lease_expires_at=NULL WHERE job_id=? AND state='queued'",(now,job_id))
+            if cur.rowcount != 1: return None
+            row=db.execute("SELECT request_json FROM creation_jobs WHERE job_id=?",(job_id,)).fetchone()
         return json.loads(row["request_json"]) if row else None
 
+    def claim_next(self, worker_id: str, lease_seconds: int = 180) -> dict[str, Any] | None:
+        now,token=time.time(),uuid.uuid4().hex
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT job_id,request_json FROM creation_jobs WHERE state='queued' AND expires_at>? ORDER BY created_at LIMIT 1",(now,)).fetchone()
+            if row is None: return None
+            cur=db.execute("UPDATE creation_jobs SET state='running',updated_at=?,attempts=attempts+1,lease_token=?,lease_owner=?,lease_expires_at=? WHERE job_id=? AND state='queued'",(now,token,str(worker_id)[:120],now+max(30,int(lease_seconds)),row["job_id"]))
+            if cur.rowcount != 1: return None
+        return {"job_id":row["job_id"],"payload":json.loads(row["request_json"]),"lease_token":token,"worker_id":str(worker_id)[:120]}
+
+    def heartbeat(self, job_id: str, lease_token: str, lease_seconds: int = 180) -> bool:
+        now=time.time()
+        with self._connection() as db:
+            cur=db.execute("UPDATE creation_jobs SET lease_expires_at=?,updated_at=? WHERE job_id=? AND state='running' AND lease_token=?",(now+max(30,int(lease_seconds)),now,job_id,lease_token))
+        return cur.rowcount == 1
+
+    def recover_expired_leases(self) -> int:
+        now=time.time()
+        with self._connection() as db:
+            rows=db.execute("SELECT job_id FROM creation_jobs WHERE state='running' AND lease_token IS NOT NULL AND lease_expires_at<=?",(now,)).fetchall()
+            count=0
+            for row in rows:
+                cur=db.execute("UPDATE creation_jobs SET state='failed',updated_at=?,error='The worker lease expired before the job completed.',lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL WHERE job_id=? AND state='running' AND lease_expires_at<=?",(now,row["job_id"],now))
+                if cur.rowcount == 1:
+                    count+=1
+                    self._queue_webhook_event(db,row["job_id"],"job.failed")
+        return count
+
     def complete(self, job_id: str, result_path: str, filename: str, media_type: str, size_bytes: int,
-                 provider: str | None, artifact_status: str, duration_ms: int) -> None:
+                 provider: str | None, artifact_status: str, duration_ms: int, lease_token: str | None = None) -> bool:
         resolved = Path(result_path).resolve()
         if not resolved.is_relative_to(self.output_dir) or not resolved.is_file():
             raise ValueError("Job artifact path is outside the managed output directory.")
         with self._connection() as db:
             cursor = db.execute(
                 """UPDATE creation_jobs SET state='completed', updated_at=?, result_path=?, filename=?,
-                   media_type=?, size_bytes=?, provider=?, artifact_status=?, duration_ms=?, error=NULL
-                   WHERE job_id=? AND state='running'""",
+                   media_type=?, size_bytes=?, provider=?, artifact_status=?, duration_ms=?, error=NULL,
+                   lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
+                   WHERE job_id=? AND state='running' AND ((lease_token IS NULL AND ? IS NULL) OR lease_token=?)""",
                 (time.time(), str(resolved), filename[:255], media_type[:120], int(size_bytes),
-                 (provider or "")[:100], artifact_status[:40], int(duration_ms), job_id),
+                 (provider or "")[:100], artifact_status[:40], int(duration_ms), job_id, lease_token, lease_token),
             )
             if cursor.rowcount == 1:
                 self._queue_webhook_event(db, job_id, "job.completed")
+        return cursor.rowcount == 1
 
-    def fail(self, job_id: str, error: str) -> None:
+    def fail(self, job_id: str, error: str, lease_token: str | None = None) -> bool:
         with self._connection() as db:
             cursor = db.execute(
-                "UPDATE creation_jobs SET state='failed', updated_at=?, error=? WHERE job_id=? AND state='running'",
-                (time.time(), str(error)[:500], job_id),
+                """UPDATE creation_jobs SET state='failed',updated_at=?,error=?,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL WHERE job_id=? AND state='running' AND ((lease_token IS NULL AND ? IS NULL) OR lease_token=?)""",
+                (time.time(), str(error)[:500], job_id, lease_token, lease_token),
             )
             if cursor.rowcount == 1:
                 self._queue_webhook_event(db, job_id, "job.failed")
+        return cursor.rowcount == 1
 
     def fail_queued(self, job_id: str, error: str) -> None:
         with self._connection() as db:
@@ -223,11 +254,12 @@ class JobStore:
         """Mark jobs interrupted by a prior process shutdown; never pretend they resumed."""
         now = time.time()
         with self._connection() as db:
-            rows = db.execute("SELECT job_id FROM creation_jobs WHERE state='running'").fetchall()
+            rows = db.execute("SELECT job_id FROM creation_jobs WHERE state='running' AND lease_token IS NULL").fetchall()
             cursor = db.execute(
                 """UPDATE creation_jobs SET state='failed', updated_at=?,
-                   error='The server restarted before this job completed.'
-                   WHERE state='running'""",
+                   error='The server restarted before this job completed.',
+                   lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
+                   WHERE state='running' AND lease_token IS NULL""",
                 (now,),
             )
             for row in rows:
@@ -259,6 +291,14 @@ class JobStore:
             return None
         return {**row, "result_path": str(path)}
 
+    def queue_snapshot(self) -> dict[str, Any]:
+        now=time.time()
+        with self._connection() as db:
+            rows=db.execute("SELECT state,COUNT(*) n FROM creation_jobs WHERE state IN ('queued','running') GROUP BY state").fetchall()
+            oldest=db.execute("SELECT MIN(created_at) FROM creation_jobs WHERE state='queued'").fetchone()[0]
+        counts={row["state"]:int(row["n"]) for row in rows}
+        return {"queued":counts.get("queued",0),"running":counts.get("running",0),"oldest_queued_seconds":max(0,int(now-oldest)) if oldest else 0}
+
     def usage(self, owner_id: str) -> dict[str, Any]:
         owner = self._owner_digest(owner_id)
         with self._connection() as db:
@@ -282,6 +322,9 @@ class JobStore:
         result = dict(row)
         result.pop("owner_digest", None)
         result.pop("request_json", None)
+        result.pop("lease_token", None)
+        result.pop("lease_owner", None)
+        result.pop("lease_expires_at", None)
         result["created_at"] = int(result["created_at"])
         result["updated_at"] = int(result["updated_at"])
         result["expires_at"] = int(result["expires_at"])
