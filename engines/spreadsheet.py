@@ -23,6 +23,10 @@ class SpreadsheetEngine:
         started = time.perf_counter()
         palette = {**THEME_DEFAULT, **(theme or {})}
         rows: List[Dict[str, Any]] = Validator.check_non_empty("data.rows", data.get("rows"))
+        if len(rows) > 10000:
+            raise ValidationError("Spreadsheet is limited to 10,000 data rows.")
+        if any(not isinstance(row, dict) for row in rows):
+            raise ValidationError("Every spreadsheet row must be an object.")
         value_key = data.get("value_key", "value")
         category_key = data.get("category_key", "category")
 
