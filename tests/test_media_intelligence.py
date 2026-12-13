@@ -16,7 +16,8 @@ def test_image_upload_returns_opaque_reference_and_inspection(tmp_path, monkeypa
     record = media.store_media(buffer.getvalue(), "reference.png", "image/png")
 
     assert len(record["media_ref"]) == 32
-    assert "path" not in {k: v for k, v in record.items() if k != "path"}
+    assert (tmp_path / f"{record['media_ref']}.json").is_file()
+    assert record["path"].startswith(str(tmp_path))
     result = media.inspect_media(record["media_ref"])
     assert result["kind"] == "image"
     assert result["width"] == 320
