@@ -110,9 +110,13 @@ class MathEngine:
             raise FormulaError("Formula is too deeply nested (maximum depth 16).")
 
         def bounded(value: float) -> float:
-            if not math.isfinite(value) or abs(value) > 1e15:
+            try:
+                numeric = float(value)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise FormulaError("Formula result is outside the supported numeric range.") from exc
+            if not math.isfinite(numeric) or abs(numeric) > 1e15:
                 raise FormulaError("Formula result is outside the supported numeric range.")
-            return float(value)
+            return numeric
 
         def visit(node: ast.AST) -> float:
             if isinstance(node, ast.Expression):
