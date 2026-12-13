@@ -40,9 +40,13 @@ class PresentationEngine:
             self._stats_slide(prs, stats, palette)
 
         path = Validator.temp_path(self.extension)
-        prs.save(path)
-        Validator.verify_file(path, self.extension)
-        return path
+        try:
+            prs.save(path)
+            Validator.verify_file(path, self.extension)
+            return path
+        except Exception:
+            Validator.clean_temp_files(path)
+            raise
 
     def _title_slide(self, prs: Presentation, title: str, subtitle: str, palette: Dict[str, str]) -> None:
         slide = prs.slides.add_slide(prs.slide_layouts[0])
