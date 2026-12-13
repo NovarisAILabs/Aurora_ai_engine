@@ -381,13 +381,12 @@ For image captioning and sampled video key-frame descriptions, configure `HF_TOK
 ## Translation and language intelligence
 
 Configure one or more provider integrations:
-- Existing `GROQ_API_KEY` and `GEMINI_API_KEY` are also reused for model-based translation, so these do not require a second credential.
 - `DEEPL_API_KEY` (optionally `DEEPL_API_BASE` for Free or Pro API hosts).
 - `GOOGLE_TRANSLATE_API_KEY`.
 - `LIBRETRANSLATE_URL` and optionally `LIBRETRANSLATE_API_KEY`.
 - `AZURE_TRANSLATOR_KEY` and optionally `AZURE_TRANSLATOR_REGION` / `AZURE_TRANSLATOR_ENDPOINT`.
 
-The API automatically detects source language locally when `source_language` is `auto`; if the input is too short for local detection, the selected provider can perform detection. Translation then tries configured providers in order: DeepL, Google Cloud Translation, LibreTranslate, Azure Translator, Groq and Gemini. Groq/Gemini use the existing planner keys; their model-dependent language coverage does not have a published exhaustive language catalogue. Provider support differs by language and pair; `GET /api/v1/translate/languages` returns the union of catalogues that configured providers successfully expose. A configured provider may still reject a particular pair or quota. Text is sent only to providers explicitly configured by the operator.
+The API automatically detects source language locally when `source_language` is `auto`; if the input is too short for local detection, the selected provider can perform detection. Translation then tries configured providers in order: DeepL, Google Cloud Translation, LibreTranslate, and Azure Translator. Provider support differs by language and pair; `GET /api/v1/translate/languages` returns the union of catalogues that configured providers successfully expose. A configured provider may still reject a particular pair or quota. Text is sent only to providers explicitly configured by the operator.
 
 ```json
 {
@@ -397,7 +396,7 @@ The API automatically detects source language locally when `source_language` is 
 }
 ```
 
-Batch translation accepts 1-50 segments at `POST /api/v1/translate/batch`. Language detection is also available without a translation provider through `POST /api/v1/translate/detect`.
+Batch translation accepts 1-50 segments at `POST /api/v1/translate/batch`. Upload `.txt`, `.docx` or text-based `.pdf` files to `POST /api/v1/translate/file` to receive a translated DOCX/PDF. Scanned PDFs need OCR first. `POST /api/v1/translate/detect` prefers configured Google/LibreTranslate detection for broader coverage and falls back to local language detection when those providers are unavailable.
 
 ## Additional capability services
 

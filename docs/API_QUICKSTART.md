@@ -143,16 +143,16 @@ Set `AURORA_TENANT_RATE_LIMIT` to tune the per-tenant request limit. The existin
 - Python: `sdks/python/aurora_creation_engine`
 - Node.js 18+: `sdks/javascript/index.js`
 
-Both clients expose structured creation, smart creation, job submission/status/cancellation/download, capability/provider discovery, tenant usage and research search. Keep the API base URL configurable.
+Both clients expose structured and smart creation, job submission/status/cancellation/download, capability/provider discovery, tenant usage, research and research-pack creation, translation (including file upload), education, support retrieval, business KPI analysis, bounded agent planning and speech synthesis. Keep the API base URL configurable.
 
 
 ## Translation and language detection
 
-`POST /api/v1/translate` accepts `{"text":"Good morning","source_language":"auto","target_language":"fr"}`. The source language is detected locally, then the configured DeepL, Google Cloud Translation or LibreTranslate providers are tried. `GET /api/v1/translate/languages` returns the union of supported target languages reported by the configured providers. Language coverage differs by provider and pair; this is not a promise that every language pair is supported.
+`POST /api/v1/translate` accepts `{"text":"Good morning","source_language":"auto","target_language":"fr"}`. The source language is detected locally, then the configured DeepL, Google Cloud Translation, LibreTranslate and Azure Translator providers are tried in order. `GET /api/v1/translate/languages` returns the union of supported target languages reported by the configured providers. Language coverage differs by provider and pair; this is not a promise that every language pair is supported.
 
-`POST /api/v1/translate/detect` identifies the likely source language without requiring a translation API key. `POST /api/v1/translate/batch` accepts up to 50 text segments. `POST /api/v1/translate/document` turns translated text into a DOCX or PDF file and can optionally include the original text.
+`POST /api/v1/translate/detect` prefers configured Google Cloud Translation or LibreTranslate detection for wider coverage, then falls back to local language identification if provider detection is unavailable. Local detection works without a translation API key for supported language profiles. `POST /api/v1/translate/batch` accepts up to 50 text segments. `POST /api/v1/translate/document` turns supplied text into a DOCX or PDF file. `POST /api/v1/translate/file` extracts selectable text from TXT, DOCX or PDF uploads and generates a translated DOCX/PDF; scanned/image-only PDFs require OCR first. Both can optionally include the original text.
 
-Configure `GROQ_API_KEY` or `GEMINI_API_KEY` (existing planner keys also enable model-based translation), `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, `LIBRETRANSLATE_URL` (and optional `LIBRETRANSLATE_API_KEY`), or `AZURE_TRANSLATOR_KEY` (optionally `AZURE_TRANSLATOR_REGION`). Text is sent only to providers the operator explicitly configures.
+Configure `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, `LIBRETRANSLATE_URL` (and optional `LIBRETRANSLATE_API_KEY`), or `AZURE_TRANSLATOR_KEY` (optionally `AZURE_TRANSLATOR_REGION`). Text is sent only to providers the operator explicitly configures.
 
 ## Additional service endpoints
 

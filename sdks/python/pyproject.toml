@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aurora-creation-engine"
-version = "1.7.0"
+version = "1.7.1"
 description = "Python SDK for the standalone AURORA Creation Engine API"
 requires-python = ">=3.10"
 dependencies = ["requests>=2.31"]
