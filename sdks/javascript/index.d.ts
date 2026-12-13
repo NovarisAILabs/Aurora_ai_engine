@@ -29,5 +29,6 @@ export class AuroraClient {
   translateBatch(texts: string[], targetLanguage: string, sourceLanguage?: string): Promise<any>;
   detectLanguage(text: string): Promise<any>;
   translationLanguages(): Promise<any>;
+  synthesizeSpeech(text: string, voice?: string, rate?: string): Promise<Artifact>;
   research(query: string, maxResults?: number): Promise<any>;
 }
