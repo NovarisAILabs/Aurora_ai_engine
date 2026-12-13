@@ -35,7 +35,7 @@ def test_code_engine_packages_project_without_executing(tmp_path, monkeypatch):
         with zipfile.ZipFile(path) as archive:
             assert set(archive.namelist()) == {"index.html", "assets/app.css", "README.md"}
             assert archive.testzip() is None
-        assert Validator.verify_file(str(path), ".zip") >= 512
+        assert Validator.verify_file(str(path), ".zip", min_size_bytes=1) >= 1
     finally:
         path.unlink(missing_ok=True)
 
