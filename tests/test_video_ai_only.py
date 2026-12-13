@@ -68,7 +68,6 @@ def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_
     assert calls["args"] == (None, "moving city", 2.0, True, 42, True, 1024, 1536)
 
 
-@pytest.mark.parametrize("same_frames", [True, False])
 def test_hf_zerogpu_supports_legacy_hf_token_client(monkeypatch, tmp_path):
     monkeypatch.setenv("AURORA_HF_ZEROGPU_ENABLED", "true")
     monkeypatch.setenv("HF_TOKEN2", "preferred-token")
@@ -92,6 +91,7 @@ def test_hf_zerogpu_supports_legacy_hf_token_client(monkeypatch, tmp_path):
     assert calls["token"] == "preferred-token"
 
 
+@pytest.mark.parametrize("same_frames", [True, False])
 def test_ai_video_validator_rejects_static_frame_conversion(monkeypatch, tmp_path, same_frames):
     path = tmp_path / "sample.mp4"
     path.write_bytes(b"\x00\x00\x00\x18ftyp" + b"x" * 6000)
