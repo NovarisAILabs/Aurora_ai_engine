@@ -1,0 +1,28 @@
+export type Artifact = {
+  bytes: Buffer;
+  filename: string;
+  mediaType: string;
+  headers: Record<string, string>;
+};
+
+export class AuroraAPIError extends Error {
+  status: number;
+  requestId: string | null;
+  constructor(status: number, message: string, requestId?: string | null);
+}
+
+export class AuroraClient {
+  constructor(options: { baseUrl: string; apiKey?: string; timeoutMs?: number });
+  request(path: string, options?: { method?: string; body?: unknown; binary?: boolean }): Promise<any>;
+  capabilities(): Promise<any>;
+  engines(): Promise<any>;
+  providers(): Promise<any>;
+  usage(): Promise<any>;
+  create(payload: Record<string, unknown>): Promise<Artifact>;
+  smartCreate(engineType: string, prompt: string, options?: Record<string, unknown>): Promise<Artifact>;
+  submitJob(payload: Record<string, unknown>): Promise<any>;
+  getJob(jobId: string): Promise<any>;
+  cancelJob(jobId: string): Promise<any>;
+  downloadJob(jobId: string): Promise<Artifact>;
+  research(query: string, maxResults?: number): Promise<any>;
+}
