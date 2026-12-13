@@ -56,7 +56,7 @@ def _clean_result(provider: str, item: dict[str, Any]) -> dict[str, Any] | None:
         "url": url,
         "canonical_url": canonical,
         "snippet": snippet,
-        "published_at": str(item.get("published_date") or item.get("age") or "")[:80] or None,
+        "published_at": str(item.get("published_date") or item.get("date") or item.get("age") or "")[:80] or None,
         "provider_score": max(0.0, min(1.0, score)),
         "providers": [provider],
     }
