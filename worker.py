@@ -27,7 +27,10 @@ def run() -> None:
     logging.getLogger("aurora.job_worker").info(
         "Starting %s (concurrency=%s, lease=%ss)", worker_id, worker.concurrency, worker.lease_seconds
     )
-    main.JOB_STORE.fail_interrupted()\n    main.JOB_STORE.recover_expired_leases()
+    if main.JOB_DISPATCH_MODE != "external":
+        raise RuntimeError("Set AURORA_JOB_DISPATCH_MODE=external before starting the separate worker.")
+    main.JOB_STORE.fail_interrupted()
+    main.JOB_STORE.recover_expired_leases()
     worker.run_forever()
 
 
