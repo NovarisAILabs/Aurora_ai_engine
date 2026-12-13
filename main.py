@@ -75,7 +75,7 @@ from schemas import (
     AgentPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
     EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
     ResearchSearchRequest, SpeechRequest, SupportAnswerRequest, TranslationBatchRequest,
-    TranslationRequest, WorkflowCreationRequest,
+    TranslationDocumentRequest, TranslationRequest, WorkflowCreationRequest,
 )
 
 logging.basicConfig(
@@ -600,6 +600,36 @@ def translate(payload: TranslationRequest, _: str = Depends(guard)) -> dict:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/translate/document")
+def translate_document(payload: TranslationDocumentRequest, _: str = Depends(guard)) -> FileResponse:
+    """Translate text and render the result as a DOCX or PDF artifact."""
+    try:
+        translated = translate_text(payload.text, payload.target_language, payload.source_language)
+    except TranslationUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TranslationProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    sections = [{
+        "heading": "Translated text",
+        "paragraphs": [translated["translated_text"]],
+    }]
+    if payload.include_original:
+        sections.insert(0, {"heading": "Original text", "paragraphs": [payload.text]})
+    return _render_artifact(
+        "document",
+        payload.title,
+        {
+            "format": payload.document_format,
+            "subtitle": f"Translated {translated['source_language']} to {translated['target_language']} using {translated['provider']}",
+            "sections": sections,
+        },
+        None,
+        allow_paid_inference=False,
+    )
 
 
 @app.post("/api/v1/translate/batch")
