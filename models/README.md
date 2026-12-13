@@ -60,3 +60,16 @@ Hosted model calls can incur charges. AURORA requires BOTH:
 2. Explicit per-request `allow_paid_inference: true` on `/api/v1/create` or `/api/v1/smart-create`.
 
 The request flag defaults to false. This approval is propagated to embedded images in documents, presentations, spreadsheets, designs, and Code/App assets. Local Diffusers and AURORA's CPU slideshow fallback do not require hosted inference approval. Keep FAL credentials in the server's secret manager; never add them to the browser or repository.
+
+
+## Unified Hugging Face Inference Providers
+
+AURORA can use Hugging Face's unified Inference Providers client for both image and video generation. The router can select a compatible upstream provider automatically and fail over between providers serving the selected model.
+
+- Credential: `HF_TOKEN`, a fine-grained token with the **Make calls to Inference Providers** permission.
+- Python client: `huggingface_hub` (included in the lightweight requirements).
+- Image provider: `huggingface_providers` in `AURORA_IMAGE_PROVIDERS`; default model `black-forest-labs/FLUX.1-schnell`.
+- Video provider: `huggingface_providers` in `AURORA_VIDEO_PROVIDERS`; default model `Wan-AI/Wan2.2-TI2V-5B`.
+- Provider routing defaults to `auto`; override with `AURORA_HF_IMAGE_PROVIDER` or `AURORA_HF_VIDEO_PROVIDER`.
+- Hosted inference requires both `AURORA_ALLOW_PAID_INFERENCE=true` and request-level `allow_paid_inference: true`. Free Hugging Face accounts currently have no included monthly inference credits; review billing before enabling.
+- Official docs: [Inference Providers](https://huggingface.co/docs/inference-providers/en/index), [Text to Image](https://huggingface.co/docs/inference-providers/guides/text-to-image), [Text to Video](https://huggingface.co/docs/inference-providers/en/guides/text-to-video).
