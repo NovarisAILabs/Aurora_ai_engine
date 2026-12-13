@@ -197,11 +197,11 @@ def test_hf_zerogpu_video_generates_and_validates_mp4(monkeypatch, tmp_path):
     try:
         assert output is not None
         assert output.read_bytes() == media
-        assert calls["space"] == "QuantizedHuman/LTX-2.3-turbo"
+        assert calls["space"] == "Lightricks/LTX-2-3"
         assert calls["api"] == "/generate_video"
-        assert calls["args"][2] == "A red kite flying over a beach"
-        assert calls["args"][3] == 6.0
-        assert calls["args"][4] == "Image-to-Video"
+        assert calls["args"][1] == "A red kite flying over a beach"
+        assert calls["args"][2] == 2.0
+        assert calls["args"][3] is True
     finally:
         if output:
             output.unlink(missing_ok=True)
