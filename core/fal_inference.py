@@ -30,12 +30,16 @@ class FalInferenceError(RuntimeError):
 
 def _safe_queue_url(value: str) -> str:
     parsed = urlparse(value)
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise FalInferenceError("Inference service returned an unexpected URL.") from exc
     if (
         parsed.scheme != "https"
         or (parsed.hostname or "").lower() not in _QUEUE_HOSTS
         or parsed.username
         or parsed.password
-        or parsed.port not in (None, 443)
+        or port not in (None, 443)
     ):
         raise FalInferenceError("Inference service returned an unexpected URL.")
     return value
