@@ -30,6 +30,7 @@ def _document(prompt: str) -> dict[str, Any]:
         "title": subject[:100].title(),
         "data": {
             "subtitle": "A structured project overview",
+            "format": "pdf" if "pdf" in prompt.lower() else "docx",
             "sections": [
                 {"heading": "Executive overview", "paragraphs": [
                     f"This document presents {subject}. It is organised to explain the purpose, major capabilities, intended users and practical value.",
