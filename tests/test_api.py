@@ -69,3 +69,30 @@ def test_api_key_is_enforced(monkeypatch):
     assert client.post("/api/v1/create", json=payload).status_code == 401
     ok = client.post("/api/v1/create", json=payload, headers={"X-API-Key": "secret"})
     assert ok.status_code == 200, ok.text
+
+
+def test_code_app_roundtrip_returns_project_zip():
+    res = client.post("/api/v1/create", json={
+        "engine_type": "code",
+        "title": "Starter App",
+        "data": {"files": [
+            {"path": "index.html", "content": "<h1>Hello AURORA</h1>"},
+            {"path": "assets/app.css", "content": "body { margin: 0; }"},
+        ]},
+    })
+    assert res.status_code == 200, res.text
+    assert res.content[:4] == b"PK\\x03\\x04"
+    assert res.headers["content-type"].startswith("application/zip")
+
+
+def test_smart_create_uses_ai_planner(monkeypatch):
+    monkeypatch.setattr(main, "plan_blueprint", lambda engine, prompt: {
+        "title": "Planner Banner",
+        "data": {"kind": "banner", "message": "Planned by AURORA"},
+    })
+    res = client.post("/api/v1/smart-create", json={
+        "engine_type": "design",
+        "prompt": "Create a welcome banner",
+    })
+    assert res.status_code == 200, res.text
+    assert res.content[:4] == b"\\x89PNG"
