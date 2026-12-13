@@ -1,0 +1,32 @@
+name: AURORA Live Multimedia API Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: AURORA service base URL
+        required: false
+        default: https://aurora-ai-engine.onrender.com
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  live-media-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Validate live media endpoints without paid inference
+        env:
+          AURORA_BASE_URL: ${{ inputs.base_url }}
+          AURORA_API_KEY: ${{ secrets.AURORA_API_KEY }}
+        run: >-
+          python scripts/live_media_smoke.py
+          --base-url "$AURORA_BASE_URL"
+          --api-key "$AURORA_API_KEY"
+          --timeout 900
