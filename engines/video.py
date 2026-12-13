@@ -21,6 +21,7 @@ import edge_tts
 from moviepy.editor import AudioFileClip, ImageClip, concatenate_videoclips
 
 from core.validator import ValidationError
+from core.fal_inference import generate_media
 from engines.image import ImageEngine
 
 log = logging.getLogger("aurora.video")
@@ -44,6 +45,11 @@ class VideoEngine:
             wan_path = self._build_wan_diffusers_video(title, data)
             self.last_provider = "wan2.1-diffusers"
             return wan_path
+        if selected_provider == "fal":
+            remote_path = self._build_fal_video(title, data)
+            if remote_path is not None:
+                self.last_provider = "fal"
+                return remote_path
         if selected_provider == "pollinations":
             remote_path = self._build_pollinations_video(title, data)
             if remote_path is not None:
@@ -178,7 +184,55 @@ class VideoEngine:
             log.exception("Wan2.1 generation failed")
             raise ValidationError(f"Wan2.1 generation failed ({type(exc).__name__}).") from exc
 
+
+    def _build_fal_video(self, title: str, data: dict) -> Path | None:
+        """Generate video on a separately hosted fal GPU endpoint; opt-in and may be billable."""
+        token = os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")
+        model = os.getenv("AURORA_FAL_VIDEO_MODEL", "").strip()
+        if not token or not model:
+            log.warning("fal video selected without FAL_API_KEY or AURORA_FAL_VIDEO_MODEL; using local slideshow.")
+            return None
+        scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+        prompt = str(data.get("prompt") or " ".join(
+            str(scene.get("prompt") or scene.get("text") or "")
+            for scene in scenes if isinstance(scene, dict)
+        ) or title).strip()[:2000]
+        if not prompt:
+            prompt = title
+        try:
+            duration = max(2, min(15, int(data.get("duration", 5))))
+        except (TypeError, ValueError):
+            duration = 5
+        payload = {
+            "prompt": prompt,
+            "duration": duration,
+            "aspect_ratio": str(data.get("aspect_ratio") or "16:9"),
+        }
+        output_path: Path | None = None
+        try:
+            raw = generate_media(
+                model, payload, "video",
+                timeout_seconds=int(os.getenv("AURORA_FAL_VIDEO_TIMEOUT", "600")),
+            )
+            if not raw:
+                return None
+            handle = tempfile.NamedTemporaryFile(delete=False, suffix=self.extension)
+            output_path = Path(handle.name)
+            with handle:
+                handle.write(raw)
+            with output_path.open("rb") as video_file:
+                video_file.seek(4)
+                if output_path.stat().st_size < 5000 or video_file.read(4) != b"ftyp":
+                    raise ValidationError("Hosted fal provider returned an invalid MP4.")
+            return output_path
+        except Exception as exc:  # hosted provider failure should preserve the local renderer
+            log.warning("fal video generation failed (%s); falling back to local slideshow.", type(exc).__name__)
+            if output_path:
+                output_path.unlink(missing_ok=True)
+            return None
+
     def _build_pollinations_video(self, title: str, data: dict) -> Path | None:
+
         """Optional hosted video provider. Requires a Pollinations key and may be billable."""
         token = os.getenv("POLLINATIONS_API_KEY")
         if not token:
