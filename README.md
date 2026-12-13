@@ -195,8 +195,8 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 | --- | --- |
 | `HF_TOKEN` | Enables the Hugging Face image inference provider; check current provider billing before use |
 | `FAL_API_KEY` or `FAL_KEY` | Opts into fal hosted GPU inference; usage is metered and may be billable |
-| `AURORA_FAL_IMAGE_MODEL` | fal image endpoint; default `fal-ai/flux/schnell` |
-| `AURORA_FAL_VIDEO_MODEL` | Optional fal video endpoint ID; must be selected/configured for remote video |
+| `AURORA_FAL_IMAGE_MODEL` | fal image endpoint; default `fal-ai/flux-1/schnell` |
+| `AURORA_FAL_VIDEO_MODEL` | fal video endpoint; default `fal-ai/wan/v2.7/text-to-video` |
 | `AURORA_FAL_IMAGE_TIMEOUT` | Maximum image queue wait/inference time in seconds (default 240) |
 | `AURORA_FAL_VIDEO_TIMEOUT` | Maximum video queue wait/inference time in seconds (default 600) |
 | `AURORA_IMAGE_PROVIDERS` | Provider order, default `fal,diffusers,pollinations` (fal is skipped unless a key is configured) |
@@ -217,7 +217,7 @@ If the image engine returns a placeholder labelled "AURORA VISUAL - PLACEHOLDER"
 
 ### Separate hosted GPU inference
 
-AURORA can keep its API and artifact-building engines on a lightweight host while sending image/video jobs to fal's asynchronous GPU queue. Configure `FAL_API_KEY` (or `FAL_KEY`) and the model IDs above. Image generation can use `fal-ai/flux/schnell`; video requires an endpoint ID selected for the account and compatible with the prompt/duration/aspect-ratio payload. Hosted inference is opt-in, metered, and may incur charges; AURORA does not claim it is a free unlimited GPU host. Queue timeouts, URL-host validation, output MIME checks, and output-size limits are enforced. If remote video inference is unavailable, the existing local narrated-scene renderer remains the fallback.
+AURORA can keep its API and artifact-building engines on a lightweight host while sending image/video jobs to fal's asynchronous GPU queue. Configure `FAL_API_KEY` (or `FAL_KEY`) and the model IDs above. Image generation can use `fal-ai/flux/schnell`; video uses `fal-ai/wan/v2.7/text-to-video` by default (override with `AURORA_FAL_VIDEO_MODEL`) and sends prompt, duration, aspect ratio, resolution and safety settings. Hosted inference is opt-in, metered, and may incur charges; AURORA does not claim it is a free unlimited GPU host. Queue timeouts, URL-host validation, output MIME checks, and output-size limits are enforced. If remote video inference is unavailable, the existing local narrated-scene renderer remains the fallback.
 
 For a fully self-hosted GPU service, deploy the same open model weights behind a private HTTP inference endpoint on a GPU-capable host and add a dedicated adapter; the AURORA main API should not be expected to execute large diffusion models on a CPU-only app host.
 
