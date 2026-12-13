@@ -1,0 +1,83 @@
+name: AURORA Final Release Acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: AURORA production service URL
+        required: false
+        default: https://aurora-ai-engine.onrender.com
+        type: string
+      strict_ai_video:
+        description: Include one genuine LTX-2.3 generation (uses ZeroGPU quota)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  release-acceptance:
+    name: Seven-engine production acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out release candidate
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run full production acceptance suite
+        id: acceptance
+        env:
+          AURORA_BASE_URL: ${{ inputs.base_url || 'https://aurora-ai-engine.onrender.com' }}
+          STRICT_AI_VIDEO: ${{ inputs.strict_ai_video }}
+        run: |
+          ARGS=(--base-url "$AURORA_BASE_URL" --timeout 900 --startup-timeout 900)
+          if [[ "$STRICT_AI_VIDEO" == "true" ]]; then
+            ARGS+=(--strict-ai-video)
+          fi
+          python scripts/release_acceptance.py "${ARGS[@]}"
+
+      - name: Add acceptance report to job summary
+        if: always()
+        run: |
+          if [[ -f artifacts/release-acceptance.json ]]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          report = json.loads(Path("artifacts/release-acceptance.json").read_text())
+          print("# AURORA Final Release Acceptance")
+          print()
+          print(f"**Status:** {report['status']}")
+          print(f"**Production URL:** {report['base_url']}")
+          print(f"**Duration:** {report['duration_seconds']} seconds")
+          print(f"**Checks:** {report['summary']['passed']}/{report['summary']['total']}")
+          print(f"**Strict AI video included:** {report['strict_ai_video_included']}")
+          print()
+          print("## Individual checks")
+          for check in report["checks"]:
+              print(f"- **{check['status'].upper()}** — {check['detail']}")
+          if report["endpoint_errors"]:
+              print()
+              print("## Endpoint/reporting warnings")
+              for error in report["endpoint_errors"]:
+                  print(f"- {error}")
+          PY
+          else
+            echo "# AURORA Final Release Acceptance" >> "$GITHUB_STEP_SUMMARY"
+            echo "No JSON report was produced. Inspect the test step logs." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload machine-readable acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurora-release-acceptance-report
+          path: artifacts/release-acceptance.json
+          if-no-files-found: warn
+          retention-days: 30
