@@ -137,6 +137,35 @@ def test_multi_artifact_workflow_returns_bundle_and_manifest(tmp_path, monkeypat
     assert all(not path.exists() for path in generated)
 
 
+
+def test_multi_artifact_workflow_cleans_partial_outputs_on_failure(tmp_path, monkeypatch):
+    from fastapi.responses import FileResponse
+    generated = []
+    calls = 0
+
+    def flaky_render(engine_type, title, data, theme, allow_paid_inference=False):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("simulated second artifact failure")
+        path = tmp_path / "first.png"
+        path.write_bytes(bytes([137, 80, 78, 71, 13, 10, 26, 10]) + b"x" * 600)
+        generated.append(path)
+        return FileResponse(path=str(path), filename=path.name)
+
+    monkeypatch.setattr(main, "_render_artifact", flaky_render)
+    response = client.post("/api/v1/workflow-create", json={
+        "title": "Partial failure bundle",
+        "tasks": [
+            {"engine_type": "design", "title": "First", "data": {"kind": "banner"}},
+            {"engine_type": "document", "title": "Second", "data": {"sections": []}},
+        ],
+    })
+    assert response.status_code == 500
+    assert response.json()["detail"] == "The creation workflow could not complete. No partial bundle was returned."
+    assert generated and all(not path.exists() for path in generated)
+
+
 def test_multi_artifact_workflow_rejects_more_than_six_tasks():
     response = client.post("/api/v1/workflow-create", json={"title": "Too many tasks", "tasks": [{"engine_type": "design", "title": f"Task {index}", "data": {"kind": "banner"}} for index in range(7)]})
     assert response.status_code == 422
