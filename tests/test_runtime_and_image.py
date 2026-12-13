@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 
 import pytest
+
+from core.validator import ValidationError
 from PIL import Image
 
 from core.runtime import RateLimiter, make_slug, purge_stale, resolve_output_dir
@@ -53,7 +55,7 @@ def offline_engine(monkeypatch):
 
 
 def test_image_provider_outage_fails_without_creating_a_placeholder(offline_engine):
-    with pytest.raises(Exception, match="No placeholder was created"):
+    with pytest.raises(ValidationError, match="No placeholder was created"):
         offline_engine.build("amoeba", {"prompt": "glowing blue amoeba"}, {"width": 640, "height": 480})
 
 
