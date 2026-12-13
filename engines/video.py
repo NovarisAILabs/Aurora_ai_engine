@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import tempfile
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import List
@@ -33,9 +34,17 @@ class VideoEngine:
     def __init__(self) -> None:
         self.image_engine = ImageEngine()
         self.last_provider = "local-slideshow"
+        self._wan_pipeline = None
+        self._wan_model = None
+        self._wan_lock = threading.Lock()
 
     def build(self, title: str, data: dict, theme: dict | None = None) -> Path:
-        if os.getenv("AURORA_VIDEO_PROVIDER", "local").strip().lower() == "pollinations":
+        selected_provider = os.getenv("AURORA_VIDEO_PROVIDER", "local").strip().lower()
+        if selected_provider == "wan_diffusers":
+            wan_path = self._build_wan_diffusers_video(title, data)
+            self.last_provider = "wan2.1-diffusers"
+            return wan_path
+        if selected_provider == "pollinations":
             remote_path = self._build_pollinations_video(title, data)
             if remote_path is not None:
                 self.last_provider = "pollinations"
@@ -110,6 +119,64 @@ class VideoEngine:
                 asset.unlink(missing_ok=True)
             if not success and out_path is not None:
                 out_path.unlink(missing_ok=True)
+
+    def _build_wan_diffusers_video(self, title: str, data: dict) -> Path:
+        """Run the open Wan2.1 1.3B model locally; requires CUDA and optional ML packages."""
+        try:
+            import torch
+            from diffusers import AutoencoderKLWan, WanPipeline
+            from diffusers.utils import export_to_video
+        except ImportError as exc:
+            raise ValidationError("Wan2.1 needs optional packages: install torch, diffusers, transformers and accelerate.") from exc
+        if not torch.cuda.is_available():
+            raise ValidationError("Wan2.1 local generation requires a CUDA GPU; use the local slideshow or a hosted provider instead.")
+        scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+        prompt = str(data.get("prompt") or " ".join(
+            str(scene.get("prompt") or scene.get("text") or "") for scene in scenes if isinstance(scene, dict)
+        ) or title).strip()[:2000]
+        if not prompt:
+            prompt = title
+        model_id = os.getenv("AURORA_WAN_MODEL", "Wan-AI/Wan2.1-T2V-1.3B-Diffusers")
+        try:
+            with self._wan_lock:
+                if self._wan_pipeline is None or self._wan_model != model_id:
+                    vae = AutoencoderKLWan.from_pretrained(
+                        model_id, subfolder="vae", torch_dtype=torch.float32
+                    )
+                    self._wan_pipeline = WanPipeline.from_pretrained(
+                        model_id, vae=vae, torch_dtype=torch.bfloat16
+                    )
+                    self._wan_pipeline.enable_model_cpu_offload()
+                    self._wan_model = model_id
+                negative_prompt = str(data.get("negative_prompt") or
+                    "blurry, low quality, distorted motion, flicker, text artifacts")[:500]
+                result = self._wan_pipeline(
+                    prompt=prompt,
+                    negative_prompt=negative_prompt,
+                    height=480,
+                    width=832,
+                    num_frames=81,
+                    guidance_scale=5.0,
+                )
+                frames = result.frames[0]
+            output = tempfile.NamedTemporaryFile(delete=False, suffix=self.extension)
+            output_path = Path(output.name)
+            output.close()
+            export_to_video(frames, str(output_path), fps=15)
+            with output_path.open("rb") as video_file:
+                video_file.seek(4)
+                if output_path.stat().st_size < 5000 or video_file.read(4) != b"ftyp":
+                    raise ValidationError("Wan2.1 returned an invalid MP4.")
+            return output_path
+        except ValidationError:
+            if "output_path" in locals():
+                output_path.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            if "output_path" in locals():
+                output_path.unlink(missing_ok=True)
+            log.exception("Wan2.1 generation failed")
+            raise ValidationError(f"Wan2.1 generation failed ({type(exc).__name__}).") from exc
 
     def _build_pollinations_video(self, title: str, data: dict) -> Path | None:
         """Optional hosted video provider. Requires a Pollinations key and may be billable."""
