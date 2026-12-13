@@ -81,7 +81,7 @@ def test_code_app_roundtrip_returns_project_zip():
         ]},
     })
     assert res.status_code == 200, res.text
-    assert res.content[:4] == b"PK\\x03\\x04"
+    assert res.content[:4] == b"PK\x03\x04"
     assert res.headers["content-type"].startswith("application/zip")
 
 
@@ -95,4 +95,4 @@ def test_smart_create_uses_ai_planner(monkeypatch):
         "prompt": "Create a welcome banner",
     })
     assert res.status_code == 200, res.text
-    assert res.content[:4] == b"\\x89PNG"
+    assert res.content[:4] == b"\x89PNG"
