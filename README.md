@@ -280,3 +280,47 @@ Example:
 ```
 
 Each task may set `allow_paid_inference` to `true` only when that specific request is approved; the server must also have paid inference enabled. It defaults to `false`. Code/App outputs remain ZIP source packages and are never executed by the workflow. The six-task limit and sequential execution keep memory and CPU use bounded on small hosting plans.
+
+
+### Advanced media composition
+
+- **Documents:** each section accepts an `images` array (up to the shared eight-image artifact limit); every image can include its own caption, style, seed, and negative prompt. The original single `image` / `image_prompt` fields remain supported.
+- **Presentations:** each slide accepts up to four `images`, arranged in a bounded visual grid with optional per-image captions. Existing single-image slides remain compatible.
+- **Videos:** local scene rendering accepts optional `overlay_text`, `caption`, or `title` per scene, a bounded per-scene `duration` (2–30 seconds), and a global `transition` value of `fade` or `none`. Captions are rendered locally with Pillow; scene fades work in the CPU fallback and do not require a paid provider.
+- All generated intermediate media is staged in temporary files and cleaned up after the artifact is rendered. Hosted GPU inference remains opt-in and is never silently enabled by these features.
+
+Example video scene:
+
+```json
+{
+  "engine_type": "video",
+  "title": "A short explainer",
+  "data": {
+    "transition": "fade",
+    "scenes": [
+      {
+        "prompt": "A clean illustration of the water cycle",
+        "narration": "Water moves through evaporation, condensation, and precipitation.",
+        "overlay_text": "The Water Cycle",
+        "duration": 6
+      }
+    ]
+  }
+}
+```
+
+
+## Media understanding and reusable references
+
+AURORA exposes a separate media-reference pipeline for uploads that need to be reused across multiple creation steps:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/media/upload` | Upload an image, audio, or video (20 MB maximum) and receive an opaque `media_ref`. |
+| `POST /api/v1/media/inspect` | Inspect image dimensions/format/approximate color or audio/video technical metadata. Optional image captioning requires explicit paid-inference approval. |
+| `POST /api/v1/media/image-to-image` | Transform a referenced image using the configured Hugging Face image-to-image model. Both request-level and server-level paid-inference approval are mandatory. |
+| `POST /api/v1/media/image-to-video` | Create a local motion-clip from a referenced image, with a prompt lower-third. This is a lightweight Ken Burns-style motion render, not generative video synthesis. |
+
+References are UUIDs, not file paths or URLs. They expire after six hours, are limited to uploads of 20 MB, and are stored under the service's temporary media directory. The service never fetches arbitrary user-supplied media URLs. Image inspection without a vision model reports technical properties only. With both approval gates enabled, image captioning uses the configured Hugging Face vision model; audio can be transcribed with the configured speech model; and video can be sampled at up to three key frames for visual descriptions. Audio/video metadata is reported through ffprobe when available. These hosted semantic operations are optional, bounded, and may incur provider usage charges; they are never silently enabled.
+
+For image captioning and sampled video key-frame descriptions, configure `HF_TOKEN2` (or `HF_TOKEN`) and optionally `AURORA_HF_VISION_MODEL` / `AURORA_HF_VISION_PROVIDER`. Audio transcription uses `AURORA_HF_ASR_MODEL` (default `openai/whisper-large-v3-turbo`). Image-to-image uses `AURORA_HF_IMAGE_TO_IMAGE_MODEL` (default `timbrooks/instruct-pix2pix`). These hosted inference paths remain disabled unless `AURORA_ALLOW_PAID_INFERENCE=true` and the request explicitly sets `allow_paid_inference=true`.

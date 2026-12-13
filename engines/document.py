@@ -9,7 +9,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Inches, Pt, RGBColor
 
-from core.media_assets import build_image_asset, image_caption, image_spec_for
+from core.media_assets import build_image_asset, image_caption, image_spec_for, normalize_image_specs
 from fpdf import FPDF
 
 from core.math_engine import MathEngine
@@ -59,9 +59,9 @@ class DocumentEngine:
             if not isinstance(section, dict) or not section.get("heading"):
                 raise ValidationError("Every section requires a heading")
             doc.add_heading(str(section["heading"]), level=1)
-            visual_spec = image_spec_for(section)
-            if visual_spec:
-                visual_path = build_image_asset(visual_spec, str(section["heading"]), 1200, 800, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
+            visual_specs = normalize_image_specs(section.get("images") or image_spec_for(section))
+            for image_index, visual_spec in enumerate(visual_specs, start=1):
+                visual_path = build_image_asset(visual_spec, str(section["heading"]) + "_" + str(image_index), 1200, 800, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
                 try:
                     doc.add_picture(str(visual_path), width=Inches(5.8))
                     caption = image_caption(visual_spec)
