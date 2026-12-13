@@ -194,7 +194,9 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 | Variable | Purpose |
 | --- | --- |
 | `HF_TOKEN` | Enables the Hugging Face image inference provider; check current provider billing before use |
-| `FAL_API_KEY` or `FAL_KEY` | Opts into fal hosted GPU inference; usage is metered and may be billable |
+| `FAL_API_KEY` or `FAL_KEY` | Authenticates optional fal hosted GPU inference; usage is metered and may be billable |
+| `AURORA_ALLOW_PAID_INFERENCE` | Must be `true` to enable any metered hosted inference; defaults to `false` |
+| `allow_paid_inference` | Explicit per-request boolean on `/api/v1/create` and `/api/v1/smart-create`; defaults to `false` and must be true alongside the server setting |
 | `AURORA_FAL_IMAGE_MODEL` | fal image endpoint; default `fal-ai/flux-1/schnell` |
 | `AURORA_FAL_VIDEO_MODEL` | fal video endpoint; default `fal-ai/wan/v2.7/text-to-video` |
 | `AURORA_FAL_IMAGE_TIMEOUT` | Maximum image queue wait/inference time in seconds (default 240) |
