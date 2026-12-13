@@ -319,8 +319,8 @@ class VideoEngine:
         try:
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-select_streams", "v:0",
-                 "-show_entries", "stream=codec_type,duration,nb_frames",
-                 "-show_entries", "format=duration", "-of", "json", str(path)],
+                 "-show_entries", "stream=codec_type,duration,nb_frames:format=duration",
+                 "-of", "json", str(path)],
                 capture_output=True, text=True, timeout=20, check=True,
             )
             metadata = json.loads(probe.stdout or "{}")
