@@ -224,7 +224,7 @@ def _render_artifact(
         temp_path = Path(engine.build(title, data, theme))
         # Validate at the orchestration boundary as a final defence for every engine.
         suffix = temp_path.suffix or engine.extension
-        Validator.verify_file(str(temp_path), suffix, min_size_bytes=512)
+        Validator.verify_file(str(temp_path), suffix, min_size_bytes=64 if suffix == ".zip" else 512)
         # Derive the suffix from the actual artifact, not engine.extension, so a
         # multi-format engine (e.g. DOCX/PDF) never races on shared state.
         suffix = temp_path.suffix or engine.extension
@@ -275,7 +275,7 @@ def home() -> HTMLResponse:
 @app.get("/health")
 def health() -> dict:
     return {
-        "status": "ok" if all(name in ENGINES for name in ("spreadsheet", "presentation", "document", "design", "image")) else "degraded",
+        "status": "ok" if all(name in ENGINES for name in ("spreadsheet", "presentation", "document", "design", "image", "code")) else "degraded",
         "service": "AURORA Creation Engine",
         "version": VERSION,
         "engines": sorted(ENGINES.keys()),
