@@ -2,10 +2,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import os
-import tempfile
-
-from aurora_creation_engine import AuroraClient, AuroraAPIError
+from aurora_creation_engine import AuroraClient
 
 
 def test_sdk_artifact_parses_filename_and_headers():
