@@ -88,7 +88,7 @@ def test_hf_video_provider_requires_both_approvals(monkeypatch):
 
 def test_hf_video_provider_prefers_hf_token2(monkeypatch):
     calls = {}
-    media = b"\\x00\\x00\\x00\\x18ftyp" + (b"m" * 6000)
+    media = b"\x00\x00\x00\x18ftyp" + (b"m" * 6000)
 
     class FakeClient:
         def __init__(self, **kwargs):
