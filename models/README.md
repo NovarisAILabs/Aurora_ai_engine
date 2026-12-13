@@ -51,3 +51,12 @@ The fal API is an external provider, not a hard dependency. If its key/model is 
 Official references:
 - [fal queue API](https://fal.ai/docs/documentation/model-apis/inference/queue)
 - [fal open-model inference and serverless deployment](https://fal.ai/docs/documentation/serverless/open-models)
+
+
+### Paid inference approval is intentionally opt-in
+
+Hosted model calls can incur charges. AURORA requires BOTH:
+1. Server environment variable `AURORA_ALLOW_PAID_INFERENCE=true`.
+2. Explicit per-request `allow_paid_inference: true` on `/api/v1/create` or `/api/v1/smart-create`.
+
+The request flag defaults to false. This approval is propagated to embedded images in documents, presentations, spreadsheets, designs, and Code/App assets. Local Diffusers and AURORA's CPU slideshow fallback do not require hosted inference approval. Keep FAL credentials in the server's secret manager; never add them to the browser or repository.
