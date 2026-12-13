@@ -85,7 +85,7 @@ class SpreadsheetEngine:
             h.border = Border(bottom=Side(style="thin", color=accent))
 
         for idx, row in enumerate(rows, start=3):
-            ws.cell(row=idx, column=1, value=self._safe_cell_text(row.get(category_key, "Unspecified")) )
+            ws.cell(row=idx, column=1, value=self._safe_cell_text(row.get(category_key, "Unspecified")))
             ws.cell(row=idx, column=2, value=row.get(value_key))
             if idx % 2 == 0:
                 for col in (1, 2):
