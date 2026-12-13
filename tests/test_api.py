@@ -556,3 +556,20 @@ def test_mcp_unknown_tool_returns_tool_error_not_server_crash():
     })
     assert response.status_code == 200
     assert response.json()["result"]["isError"] is True
+
+
+
+def test_global_build_admission_rejects_over_capacity(monkeypatch):
+    class BusySlot:
+        def acquire(self, timeout=None):
+            return False
+
+    monkeypatch.setattr(main, "BUILD_SLOT", BusySlot())
+    response = client.post("/api/v1/create", json={
+        "engine_type": "design",
+        "title": "Capacity check",
+        "data": {"kind": "banner", "message": "Hello"},
+    })
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "10"
+    assert "build capacity" in response.json()["detail"].lower()
