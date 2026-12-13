@@ -29,7 +29,7 @@ class CodeAppEngine:
             raise ValidationError("Every generated file needs a non-empty path.")
         value = raw.replace("\\", "/").strip()
         path = PurePosixPath(value)
-        if (path.is_absolute() or any(part in ("", ".", "..") for part in path.parts)
+        if (not path.parts or str(path) == "." or path.is_absolute() or any(part in ("", ".", "..") for part in path.parts)
                 or re.match(r"^[A-Za-z]:", value) or len(value) > CodeAppEngine.MAX_PATH_CHARS):
             raise ValidationError(f"Unsafe project path: {value[:80]}")
         if any(part.startswith(".") and part in {".git", ".ssh", ".aws"} for part in path.parts):
@@ -65,6 +65,9 @@ class CodeAppEngine:
         readme = data.get("readme")
         if isinstance(readme, str) and readme.strip() and "README.md" not in normalized:
             normalized["README.md"] = readme[: self.MAX_FILE_BYTES]
+            total += len(normalized["README.md"].encode("utf-8"))
+        if total > self.MAX_TOTAL_BYTES:
+            raise ValidationError("Project exceeds the total uncompressed size limit.")
         if not any(name in normalized for name in ("index.html", "README.md", "package.json", "pyproject.toml")):
             normalized["README.md"] = (
                 f"# {title}\n\nGenerated project source. Review the files before running.\n"
