@@ -53,7 +53,7 @@ from core.research_engine import ResearchProviderError, ResearchUnavailable, con
 from core.math_api import MathFormulaRequest, MathSummaryRequest, evaluate_expression, summarize_values
 from core.translation_engine import (
     TranslationProviderError, TranslationUnavailable, configured_translation_providers,
-    detect_language, list_languages as translation_languages, translate_batch, translate_text,
+    detect_language, extract_document_text, list_languages as translation_languages, translate_batch, translate_text,
 )
 from core.learning_engine import build_lesson, build_quiz
 from core.support_engine import answer_from_knowledge
@@ -631,6 +631,39 @@ def translate_document(payload: TranslationDocumentRequest, _: str = Depends(gua
         allow_paid_inference=False,
     )
 
+
+@app.post("/api/v1/translate/file")
+def translate_file(
+    file: UploadFile = File(...),
+    target_language: str = Form(...),
+    source_language: str = Form("auto"),
+    output_format: str = Form("docx"),
+    include_original: bool = Form(False),
+    owner: str = Depends(guard),
+) -> FileResponse:
+    """Translate selectable text from TXT, DOCX or PDF and create a translated DOCX/PDF."""
+    if output_format not in {"docx", "pdf"}:
+        raise HTTPException(status_code=422, detail="output_format must be docx or pdf.")
+    try:
+        raw = file.file.read(8 * 1024 * 1024 + 1)
+        original = extract_document_text(file.filename or "", raw)
+        translated = translate_text(original, target_language, source_language)
+    except TranslationUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TranslationProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    title = Path(file.filename or "translated-document").stem[:140] or "Translated document"
+    sections = [{"heading": "Translated text", "paragraphs": [translated["translated_text"]]}]
+    if include_original:
+        sections.insert(0, {"heading": "Original text", "paragraphs": [original]})
+    blueprint = {
+        "format": output_format,
+        "subtitle": "Translated document; source language " + translated["source_language"] + "; target language " + translated["target_language"] + "; provider " + translated["provider"],
+        "sections": sections,
+    }
+    return _render_artifact("document", title, blueprint, owner, allow_paid_inference=False)
 
 @app.post("/api/v1/translate/batch")
 def translate_many(payload: TranslationBatchRequest, _: str = Depends(guard)) -> dict:
