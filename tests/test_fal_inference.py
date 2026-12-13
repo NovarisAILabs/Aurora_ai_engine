@@ -112,3 +112,18 @@ def test_fal_handles_failed_queue_state(monkeypatch):
     )
     with pytest.raises(FalInferenceError, match="did not complete"):
         generate_media("fal-ai/flux-1/schnell", {"prompt": "test"}, "image")
+
+
+
+def test_fal_image_requires_server_and_request_opt_in(monkeypatch):
+    from engines.image import ImageEngine
+
+    monkeypatch.setenv("FAL_API_KEY", "test-key")
+    monkeypatch.delenv("AURORA_ALLOW_PAID_INFERENCE", raising=False)
+    engine = ImageEngine()
+    engine._local.allow_paid_inference = True
+    assert engine._fetch_fal("a calm landscape", 1024, 1024, 42) is None
+
+    monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
+    engine._local.allow_paid_inference = False
+    assert engine._fetch_fal("a calm landscape", 1024, 1024, 42) is None
