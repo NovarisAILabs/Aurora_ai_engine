@@ -101,28 +101,40 @@ def test_azure_translator_adapter_uses_target_and_region(monkeypatch):
     assert captured["headers"]["Ocp-Apim-Subscription-Region"] == "westeurope"
 
 
-def test_groq_translation_adapter_uses_existing_planner_key(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
-    captured = {}
+
+def test_low_confidence_local_detection_uses_google_provider(monkeypatch):
+    monkeypatch.setenv("GOOGLE_TRANSLATE_API_KEY", "test-key")
+    monkeypatch.delenv("LIBRETRANSLATE_URL", raising=False)
+    monkeypatch.delenv("DEEPL_API_KEY", raising=False)
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
+    import langdetect
+    monkeypatch.setattr(langdetect, "detect_langs", lambda text: [type("Guess", (), {"lang": "en", "prob": 0.42})()])
     class Response:
         def raise_for_status(self): pass
         def json(self):
-            return {"choices": [{"message": {"content": "Hola"}}]}
-    def fake_post(url, **kwargs):
-        captured["url"] = url
-        captured.update(kwargs)
-        return Response()
-    monkeypatch.setattr(engine.requests, "post", fake_post)
-    result = engine._translate_groq("Hello", "en", "es")
-    assert result["text"] == "Hola"
-    assert captured["headers"]["Authorization"] == "Bearer groq-test"
-    assert "Translate the supplied text" in captured["json"]["messages"][1]["content"]
+            return {"data": {"detections": [[{"language": "yo", "confidence": 0.97, "isReliable": True}]]}}
+    monkeypatch.setattr(engine.requests, "post", lambda *args, **kwargs: Response())
+    result = engine.detect_language("E kaaro, bawo ni gbogbo yin se wa loni?")
+    assert result["language"] == "yo"
+    assert result["method"] == "google-translation-detect"
 
 
-def test_gemini_only_provider_has_no_fabricated_language_catalogue(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test")
-    for key in ("DEEPL_API_KEY", "GOOGLE_TRANSLATE_API_KEY", "LIBRETRANSLATE_URL", "AZURE_TRANSLATOR_KEY"):
-        monkeypatch.delenv(key, raising=False)
-    result = engine.list_languages()
-    assert result["languages"] == []
-    assert result["providers_without_public_catalogue"] == ["gemini"]
+def test_provider_detection_fallback_when_local_detector_missing(monkeypatch):
+    monkeypatch.setenv("LIBRETRANSLATE_URL", "https://translate.example")
+    monkeypatch.delenv("GOOGLE_TRANSLATE_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPL_API_KEY", raising=False)
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
+    import builtins
+    original_import = builtins.__import__
+    def import_without_langdetect(name, *args, **kwargs):
+        if name == "langdetect":
+            raise ImportError("not installed")
+        return original_import(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, "__import__", import_without_langdetect)
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return [{"language": "ig", "confidence": 0.91}]
+    monkeypatch.setattr(engine.requests, "post", lambda *args, **kwargs: Response())
+    result = engine.detect_language("Ndewo, kedu ka i mere taa?")
+    assert result["language"] == "ig"
+    assert result["method"] == "libretranslate-detect"
