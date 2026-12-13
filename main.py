@@ -32,13 +32,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from core.ai_planner import plan_blueprint
+from core.media_intelligence import inspect_media, resolve_media_ref, store_media
 from core.runtime import (
     RateLimiter,
     env_int,
@@ -307,6 +308,131 @@ def health() -> dict:
         "planner_gemini": bool(os.getenv("GEMINI_API_KEY")),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+
+@app.post("/api/v1/media/upload")
+async def media_upload(file: UploadFile = File(...), _: None = Depends(guard)) -> dict:
+    """Store a bounded media upload and return an opaque reusable reference."""
+    from core.media_intelligence import MAX_UPLOAD_BYTES
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    try:
+        record = store_media(raw, file.filename or "upload", file.content_type)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {key: value for key, value in record.items() if key != "path"}
+
+
+@app.post("/api/v1/media/inspect")
+def media_inspect(
+    media_ref: str = Form(...),
+    allow_paid_inference: bool = Form(False),
+    _: None = Depends(guard),
+) -> dict:
+    """Return technical metadata and, only with explicit approval, optional image captioning."""
+    try:
+        return inspect_media(media_ref, allow_paid_inference=allow_paid_inference)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/media/image-to-image")
+def media_image_to_image(
+    media_ref: str = Form(...),
+    prompt: str = Form(..., min_length=1, max_length=1000),
+    allow_paid_inference: bool = Form(False),
+    _: None = Depends(guard),
+) -> FileResponse:
+    """Transform a referenced image with an explicitly approved hosted image-to-image model."""
+    if not allow_paid_inference or os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=403, detail="Image-to-image inference requires explicit request and server approval.")
+    token = os.getenv("HF_TOKEN2") or os.getenv("HF_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="No approved image-to-image inference provider is configured.")
+    try:
+        _, source = resolve_media_ref(media_ref, expected_kind="image")
+        from huggingface_hub import InferenceClient
+        with __import__("PIL.Image", fromlist=["Image"]).open(source) as image:
+            result = InferenceClient(
+                provider=os.getenv("AURORA_HF_IMAGE_PROVIDER", "auto"),
+                api_key=token,
+                timeout=int(os.getenv("AURORA_HF_IMAGE_TIMEOUT", "180")),
+            ).image_to_image(
+                image,
+                prompt,
+                model=os.getenv("AURORA_HF_IMAGE_TO_IMAGE_MODEL", "timbrooks/instruct-pix2pix"),
+            )
+        output = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
+        output_path = Path(output.name)
+        output.close()
+        result.convert("RGB").save(output_path, format="PNG", optimize=True)
+        Validator.verify_file(str(output_path), ".png", min_size_bytes=512)
+        return FileResponse(
+            output_path, media_type="image/png", filename="aurora-image-transform.png",
+            background=BackgroundTask(safe_unlink, output_path),
+            headers={"X-Aurora-Engine": "image-to-image", "X-Aurora-Provider": "huggingface-inference-providers"},
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        log.exception("Image-to-image transformation failed")
+        raise HTTPException(status_code=502, detail=f"Image transformation unavailable ({type(exc).__name__}).") from exc
+
+
+@app.post("/api/v1/media/image-to-video")
+def media_image_to_video(
+    media_ref: str = Form(...),
+    prompt: str = Form(..., min_length=1, max_length=1000),
+    duration: int = Form(5, ge=2, le=12),
+    _: None = Depends(guard),
+) -> FileResponse:
+    """Create a lightweight local motion clip from a reference image (no hosted inference)."""
+    try:
+        _, source = resolve_media_ref(media_ref, expected_kind="image")
+        from PIL import Image
+        from moviepy.editor import ImageClip, CompositeVideoClip
+        with Image.open(source) as original:
+            image = original.convert("RGB")
+            image.thumbnail((1280, 720))
+            canvas = Image.new("RGB", (1280, 720), (8, 12, 22))
+            canvas.paste(image, ((1280 - image.width) // 2, (720 - image.height) // 2))
+            from PIL import ImageDraw
+            draw = ImageDraw.Draw(canvas)
+            draw.rectangle((0, 650, 1280, 720), fill=(8, 12, 22))
+            draw.text((36, 675), prompt[:150], fill=(255, 255, 255))
+            still = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
+            still_path = Path(still.name)
+            still.close()
+            canvas.save(still_path, format="JPEG", quality=92)
+        base = ImageClip(str(still_path)).set_duration(duration)
+        moving = base.resize(lambda t: 1.0 + 0.07 * (t / max(duration, 1))).set_position("center")
+        video = CompositeVideoClip([moving], size=(1280, 720)).set_duration(duration)
+        handle = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
+        output_path = Path(handle.name)
+        handle.close()
+        video.write_videofile(str(output_path), fps=24, codec="libx264", audio=False, logger=None)
+        video.close()
+        base.close()
+        still_path.unlink(missing_ok=True)
+        Validator.verify_file(str(output_path), ".mp4", min_size_bytes=5000)
+        with output_path.open("rb") as stream:
+            stream.seek(4)
+            if stream.read(4) != b"ftyp":
+                raise ValidationError("The generated video is not a valid MP4.")
+        return FileResponse(
+            output_path, media_type="video/mp4", filename="aurora-image-motion.mp4",
+            background=BackgroundTask(safe_unlink, output_path),
+            headers={"X-Aurora-Engine": "image-to-video", "X-Aurora-Provider": "local-motion"},
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        log.exception("Image-to-video rendering failed")
+        if "output_path" in locals():
+            safe_unlink(output_path)
+        if "still_path" in locals():
+            safe_unlink(still_path)
+        raise HTTPException(status_code=502, detail=f"Image-to-video rendering unavailable ({type(exc).__name__}).") from exc
 
 
 @app.post("/api/v1/create")
