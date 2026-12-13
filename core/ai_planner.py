@@ -22,9 +22,10 @@ SYSTEM_INSTRUCTIONS = {
         "Generate realistic, accurate rows and numbers matching the user request."
     ),
     "presentation": (
-        'Return ONLY valid JSON: {"title": "...", "data": {"subtitle": "...", '
-        '"slides": [{"title": "...", "bullets": ["point 1", "point 2", "point 3"], "notes": "..."}]}}. '
-        "Generate 4 to 6 detailed slides."
+        'Return ONLY valid JSON: {"title": "...", "data": {"subtitle": "...", "transition": "fade", '
+        '"slides": [{"title": "...", "bullets": ["point 1", "point 2", "point 3"], "notes": "...", '
+        '"images": [{"prompt": "specific visual asset description", "caption": "short caption"}]}]}}. '
+        "Generate 4 to 8 detailed slides. If the user requests pictures or visuals, include one or two specific image prompts on relevant slides. Never invent product facts."
     ),
     "document": (
         'Return ONLY valid JSON: {"title": "...", "data": {"subtitle": "...", '
