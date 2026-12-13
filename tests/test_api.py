@@ -12,6 +12,13 @@ import main  # noqa: E402
 client = TestClient(main.app)
 
 
+@pytest.fixture(autouse=True)
+def unlimited_test_rate_limits(monkeypatch):
+    from core.runtime import RateLimiter
+    monkeypatch.setattr(main, "LIMITER", RateLimiter(0))
+    monkeypatch.setattr(main, "TENANT_LIMITER", RateLimiter(0))
+
+
 def test_health_lists_engines():
     body = client.get("/health").json()
     assert "spreadsheet" in body["engines"]
@@ -277,7 +284,7 @@ def test_async_job_submission_and_download(tmp_path, monkeypatch):
         payload = store.claim(job_id)
         assert payload["engine_type"] == "code"
         artifact = output / "portfolio.zip"
-        artifact.write_bytes(b"PK\\x03\\x04" + b"valid-test-file")
+        artifact.write_bytes(bytes([80, 75, 3, 4]) + b"valid-test-file")
         store.complete(job_id, str(artifact), artifact.name, "application/zip", artifact.stat().st_size,
                        "test-provider", "generated", 12)
 
@@ -297,7 +304,7 @@ def test_async_job_submission_and_download(tmp_path, monkeypatch):
         assert status.json()["state"] == "completed"
         downloaded = client.get(f"/api/v1/jobs/{job_id}/download")
         assert downloaded.status_code == 200
-        assert downloaded.content.startswith(b"PK\\x03\\x04")
+        assert downloaded.content.startswith(bytes([80, 75, 3, 4]))
         assert downloaded.headers["x-aurora-provider"] == "test-provider"
     finally:
         executor.shutdown(wait=True)
