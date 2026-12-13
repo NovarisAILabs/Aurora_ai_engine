@@ -571,7 +571,7 @@ def math_evaluate(payload: MathFormulaRequest, _: str = Depends(guard)) -> dict:
 def translate_detect(payload: LanguageDetectionRequest, _: str = Depends(guard)) -> dict:
     """Identify the likely language of supplied text using local detection."""
     try:
-        return detect_language(payload.text)
+        return detect_language(payload.text, prefer_provider=True)
     except TranslationUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
