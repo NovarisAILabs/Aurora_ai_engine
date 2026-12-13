@@ -19,7 +19,6 @@ Configuration (all optional, via environment variables):
 from __future__ import annotations
 
 import hmac
-import importlib
 import json
 import logging
 import os
@@ -44,6 +43,7 @@ from starlette.background import BackgroundTask
 from core.ai_planner import plan_blueprint
 from core.capabilities import capability_snapshot
 from core.jobs import JobStore
+from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, search as research_search
 from core.math_api import MathFormulaRequest, MathSummaryRequest, evaluate_expression, summarize_values
@@ -70,34 +70,17 @@ _ROOT = Path(__file__).resolve().parent
 VERSION = "1.6.0"
 
 # --------------------------------------------------------------------------- engines
-# Engines are loaded one by one so a missing optional dependency (for example
-# moviepy for video) disables only that engine instead of crashing the whole app.
+# Preserve the legacy maps for callers/tests while sourcing all metadata and
+# concurrency settings from one reusable engine registry.
+REGISTRY = EngineRegistry().load()
 ENGINE_SPECS: Dict[str, tuple] = {
-    "spreadsheet": ("engines.spreadsheet", "SpreadsheetEngine"),
-    "presentation": ("engines.presentation", "PresentationEngine"),
-    "document": ("engines.document", "DocumentEngine"),
-    "design": ("engines.design", "DesignEngine"),
-    "image": ("engines.image", "ImageEngine"),
-    "video": ("engines.video", "VideoEngine"),
-    "code": ("engines.code_app", "CodeAppEngine"),
+    key: (definition.module, definition.class_name)
+    for key, definition in REGISTRY.definitions.items()
 }
-# How many builds of each kind may run at once (protects small free-tier servers).
-ENGINE_CONCURRENCY = {"video": 1, "image": 3, "code": 2, "document": 1}
-DEFAULT_CONCURRENCY = 6
-# Local image-to-video rendering is CPU/memory intensive on small hosts.
+ENGINES: Dict[str, Any] = REGISTRY.engines
+UNAVAILABLE: Dict[str, str] = REGISTRY.unavailable
+SLOTS: Dict[str, threading.BoundedSemaphore] = REGISTRY.slots
 MEDIA_VIDEO_SLOT = threading.BoundedSemaphore(1)
-
-ENGINES: Dict[str, Any] = {}
-UNAVAILABLE: Dict[str, str] = {}
-SLOTS: Dict[str, threading.BoundedSemaphore] = {}
-
-for _name, (_module, _class) in ENGINE_SPECS.items():
-    try:
-        ENGINES[_name] = getattr(importlib.import_module(_module), _class)()
-        SLOTS[_name] = threading.BoundedSemaphore(ENGINE_CONCURRENCY.get(_name, DEFAULT_CONCURRENCY))
-    except Exception as exc:  # noqa: BLE001 - we want to survive any import problem
-        UNAVAILABLE[_name] = f"{type(exc).__name__}: {exc}"
-        log.error("Engine '%s' failed to load and is disabled: %s", _name, UNAVAILABLE[_name])
 
 # --------------------------------------------------------------------------- storage
 OUTPUT_DIR = resolve_output_dir(os.getenv("AURORA_OUTPUT_DIR", "generated"))
