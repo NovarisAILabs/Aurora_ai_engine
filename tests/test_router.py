@@ -69,3 +69,17 @@ def test_presentation_engine_writes_native_transition_xml(tmp_path):
     finally:
         import os
         os.unlink(path)
+
+
+def test_video_fallback_respects_requested_total_duration():
+    blueprint = route_creation("video", "Create a 10 second welcome video for AURORA")
+    durations = [scene["duration"] for scene in blueprint["data"]["scenes"]]
+    assert sum(durations) == 10
+    assert all(2 <= duration <= 30 for duration in durations)
+
+
+def test_short_video_fallback_uses_supported_scene_count():
+    blueprint = route_creation("video", "Create a 5 second logo intro")
+    durations = [scene["duration"] for scene in blueprint["data"]["scenes"]]
+    assert sum(durations) == 5
+    assert len(durations) == 2
