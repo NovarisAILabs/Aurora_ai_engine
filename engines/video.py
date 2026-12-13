@@ -295,7 +295,7 @@ class VideoEngine:
             log.warning("Hugging Face ZeroGPU requires HF_TOKEN2 or HF_TOKEN; skipping.")
             return None
 
-        space = os.getenv("AURORA_HF_ZEROGPU_SPACE", "QuantizedHuman/LTX-2.3-turbo").strip()
+        space = os.getenv("AURORA_HF_ZEROGPU_SPACE", "Lightricks/LTX-2-3").strip()
         api_name = os.getenv("AURORA_HF_ZEROGPU_API", "/generate_video").strip()
         scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
         prompt = str(data.get("prompt") or " ".join(
@@ -306,18 +306,18 @@ class VideoEngine:
             return None
 
         try:
-            duration = int(os.getenv("AURORA_HF_ZEROGPU_DURATION", "6"))
+            duration = float(os.getenv("AURORA_HF_ZEROGPU_DURATION", "2"))
         except (TypeError, ValueError):
             duration = 6
-        duration = min((6, 8, 10, 12), key=lambda value: abs(value - duration))
+        duration = min(5.0, max(1.0, duration))
         output_path: Path | None = None
         try:
             from gradio_client import Client
 
             client = Client(space, token=token, verbose=False)
             result = client.predict(
-                None, None, prompt, float(duration), "Image-to-Video",
-                False, int(data.get("seed", 42)), True, 512, 768, None,
+                None, prompt, duration, True,
+                int(data.get("seed", 42)), True, 512, 768,
                 api_name=api_name,
             )
             video_result = result[0] if isinstance(result, (tuple, list)) else result
