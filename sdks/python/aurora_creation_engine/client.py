@@ -109,6 +109,15 @@ class AuroraClient:
             "text": text, "target_language": target_language, "source_language": source_language,
         }).json()
 
+    def translate_document(self, text: str, target_language: str, source_language: str = "auto", **options: Any) -> Artifact:
+        payload = {"text": text, "target_language": target_language, "source_language": source_language, **options}
+        return self._artifact(self._request("POST", "/api/v1/translate/document", json=payload))
+
+    def translate_batch(self, texts: list[str], target_language: str, source_language: str = "auto") -> dict[str, Any]:
+        return self._request("POST", "/api/v1/translate/batch", json={
+            "texts": texts, "target_language": target_language, "source_language": source_language,
+        }).json()
+
     def detect_language(self, text: str) -> dict[str, Any]:
         return self._request("POST", "/api/v1/translate/detect", json={"text": text}).json()
 
