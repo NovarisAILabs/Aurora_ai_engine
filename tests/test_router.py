@@ -39,3 +39,33 @@ def test_image_is_not_fabricated_by_the_local_planner():
 
 def test_unknown_engine_returns_none():
     assert route_creation("unknown", "Do something") is None
+
+
+def test_aurora_launch_deck_has_product_specific_story_and_requested_visuals():
+    blueprint = route_creation(
+        "presentation",
+        "Create an AURORA project launch presentation with good pictures and transitions",
+    )
+    slides = blueprint["data"]["slides"]
+    assert len(slides) >= 6
+    assert any("Independent API platform" in slide["title"] for slide in slides)
+    assert any(slide.get("images") for slide in slides)
+    assert blueprint["data"]["transition"] == "fade"
+
+
+def test_presentation_engine_writes_native_transition_xml(tmp_path):
+    import zipfile
+    from engines.presentation import PresentationEngine
+    path = PresentationEngine().build(
+        "Transition test",
+        {"transition": "fade", "slides": [{"title": "Hello", "bullets": ["One point"]}]},
+        None,
+    )
+    try:
+        with zipfile.ZipFile(path) as archive:
+            slide_xml = archive.read("ppt/slides/slide1.xml").decode("utf-8")
+            assert "<p:transition" in slide_xml
+            assert "<p:fade" in slide_xml
+    finally:
+        import os
+        os.unlink(path)
