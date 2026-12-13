@@ -2,11 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
   <title>AURORA Creation Engine</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: #0b1120; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; }
+    body { background: #0b1120; color: #f8fafc; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #7dd3fc; outline-offset: 3px; }
     header { background: #0f172a; border-bottom: 1px solid #1e293b; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; }
     header h1 { font-size: 1.05rem; font-weight: 700; color: #38bdf8; letter-spacing: 0.5px; }
     header span { font-size: 0.75rem; background: #064e3b; color: #34d399; padding: 3px 9px; border-radius: 99px; font-weight: 600; }
@@ -14,21 +16,23 @@
     header span.down { background: #7f1d1d; color: #fca5a5; }
     .eng-btn:disabled { opacity: 0.35; cursor: not-allowed; }
     .note { margin-top: 8px; font-size: 0.78rem; color: #fbbf24; }
-    #chat { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    #chat { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
     .msg { max-width: 85%; padding: 12px 15px; border-radius: 14px; font-size: 0.92rem; line-height: 1.45; word-wrap: break-word; }
     .bot { background: #1e293b; align-self: flex-start; border-bottom-left-radius: 4px; color: #e2e8f0; }
     .user { background: #0284c7; align-self: flex-end; border-bottom-right-radius: 4px; color: #fff; }
-    .dl-btn { display: inline-block; margin-top: 10px; background: #10b981; color: #022c22; font-weight: 700; text-decoration: none; padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; }
+    .dl-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; margin-top: 10px; background: #10b981; color: #022c22; font-weight: 700; text-decoration: none; padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; }
     .preview-img { max-width: 100%; border-radius: 8px; margin-top: 10px; display: block; }
     .preview-vid { max-width: 100%; border-radius: 8px; margin-top: 10px; display: block; }
     .controls { background: #0f172a; border-top: 1px solid #1e293b; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-    .engines { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
-    .eng-btn { background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 6px 12px; border-radius: 99px; font-size: 0.8rem; cursor: pointer; white-space: nowrap; }
+    .engines { display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; padding: 2px 2px 8px; }
+    .eng-btn { flex: 0 0 auto; min-height: 44px; background: #1e293b; color: #cbd5e1; border: 1px solid #475569; padding: 8px 14px; border-radius: 99px; font-size: 0.8rem; cursor: pointer; white-space: nowrap; }
     .eng-btn.active { background: #0284c7; color: #fff; border-color: #38bdf8; font-weight: 600; }
     .input-row { display: flex; gap: 8px; }
-    input { flex: 1; background: #1e293b; border: 1px solid #334155; color: #fff; padding: 11px 14px; border-radius: 10px; font-size: 0.92rem; outline: none; }
-    button.send { background: #38bdf8; color: #0f172a; border: none; padding: 0 18px; border-radius: 10px; font-weight: 700; cursor: pointer; }
-    button.send:disabled { opacity: 0.5; }
+    input { min-width: 0; flex: 1; background: #1e293b; border: 1px solid #475569; color: #fff; padding: 12px 14px; border-radius: 10px; font-size: 0.92rem; outline: none; }
+    button.send { min-width: 82px; min-height: 46px; background: #38bdf8; color: #0f172a; border: none; padding: 0 18px; border-radius: 10px; font-weight: 700; cursor: pointer; }
+    button.send:disabled { opacity: 0.5; cursor: wait; }
+    @media (max-width: 600px) { header { padding: 12px 14px; } header h1 { font-size: .96rem; } #chat { padding: 12px; } .msg { max-width: 96%; } .controls { padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); } input { font-size: 16px; } button.send { min-width: 74px; padding: 0 12px; } }
+    @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
   </style>
 </head>
 <body>
@@ -54,7 +58,7 @@
       <button class="eng-btn" data-eng="code">💻 Code / App</button>
     </div>
     <div class="input-row">
-      <input id="promptInput" type="text" placeholder="Describe what to create..." />
+      <input id="promptInput" type="text" inputmode="text" autocomplete="off" aria-label="Describe what to create" placeholder="Describe what to create..." />
       <button class="send" id="sendBtn">Create</button>
     </div>
   </div>
@@ -64,6 +68,7 @@
     const chat = document.getElementById("chat");
     const input = document.getElementById("promptInput");
     const sendBtn = document.getElementById("sendBtn");
+    const activeObjectUrls = [];
 
     const placeholders = {
       image: "e.g. Futuristic AI command center in Benin City, 4k...",
@@ -154,6 +159,7 @@
 
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
+        activeObjectUrls.push(url);
         const disp = res.headers.get("Content-Disposition") || "";
         const match = disp.match(/filename="?([^"]+)"?/);
         const filename = match ? match[1] : `aurora_${currentEngine}_output`;
@@ -198,6 +204,7 @@
       return `Error ${res.status}: ${detail || res.statusText}${retry ? ` — retry in ${retry}s` : ""}`;
     }
 
+    window.addEventListener("pagehide", () => activeObjectUrls.forEach(url => URL.revokeObjectURL(url)));
     sendBtn.addEventListener("click", handleSend);
     input.addEventListener("keydown", e => { if (e.key === "Enter") handleSend(); });
   </script>
