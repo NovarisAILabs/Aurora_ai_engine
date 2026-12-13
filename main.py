@@ -58,7 +58,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 # --------------------------------------------------------------------------- engines
 # Engines are loaded one by one so a missing optional dependency (for example
@@ -108,6 +108,7 @@ LIMITER = RateLimiter(env_int("AURORA_RATE_LIMIT", 20), 60)
 EXPOSED_HEADERS = [
     "Content-Disposition",
     "X-Aurora-Engine",
+    "X-Aurora-Artifact-Count",
     "X-Aurora-Duration-Ms",
     "X-Aurora-File-Size-Bytes",
     "X-Aurora-Provider",
@@ -291,6 +292,7 @@ def health() -> dict:
     return {
         "status": "ok" if all(name in ENGINES for name in ("spreadsheet", "presentation", "document", "design", "image", "video", "code")) else "degraded",
         "service": "AURORA Creation Engine",
+        "workflow_create": True,
         "version": VERSION,
         "engines": sorted(ENGINES.keys()),
         "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
