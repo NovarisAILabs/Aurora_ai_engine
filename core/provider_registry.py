@@ -23,7 +23,11 @@ def provider_snapshot() -> dict[str, Any]:
         {"id": "tavily", "category": "research", "configured": _enabled("TAVILY_API_KEY"), "engines": ["research"]},
         {"id": "brave_search", "category": "research", "configured": _enabled("BRAVE_SEARCH_API_KEY"), "engines": ["research"]},
         {"id": "serpapi", "category": "research", "configured": _enabled("SERPAPI_API_KEY"), "engines": ["research"]},
-        {"id": "edge_tts", "category": "speech", "configured": True, "engines": ["video"]},
+        {"id": "edge_tts", "category": "speech", "configured": True, "engines": ["video", "audio"]},
+        {"id": "langdetect", "category": "language_detection", "configured": True, "engines": ["translation"]},
+        {"id": "deepl", "category": "translation", "configured": _enabled("DEEPL_API_KEY"), "engines": ["translation"]},
+        {"id": "google_translate", "category": "translation", "configured": _enabled("GOOGLE_TRANSLATE_API_KEY"), "engines": ["translation"]},
+        {"id": "libretranslate", "category": "translation", "configured": _enabled("LIBRETRANSLATE_URL"), "engines": ["translation"]},
     ]
     return {
         "providers": items,
