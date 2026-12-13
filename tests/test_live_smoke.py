@@ -46,7 +46,7 @@ def test_office_artifacts_require_expected_package_parts_and_valid_xml(kind: str
 @pytest.mark.parametrize("kind", ["docx", "xlsx", "pptx"])
 def test_office_artifacts_reject_generic_zip(kind: str) -> None:
     with pytest.raises(ValueError, match="missing required entries"):
-        validate_artifact(kind, package({"readme.txt": b"not an office document"}))
+        validate_artifact(kind, package({"readme.txt": b"not an office document", "padding.txt": b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(48))}))
 
 
 def test_office_artifacts_reject_malformed_required_xml() -> None:
