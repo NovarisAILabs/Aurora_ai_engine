@@ -106,7 +106,7 @@ def test_smart_create_video_uses_direct_prompt_when_planner_unavailable(monkeypa
     monkeypatch.setattr(
         main,
         "_render_artifact",
-        lambda engine, title, data, theme: JSONResponse({
+        lambda engine, title, data, theme, allow_paid_inference=False: JSONResponse({
             "engine": engine, "title": title, "prompt": data.get("prompt")
         }),
     )
