@@ -146,6 +146,7 @@ class SmartRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
     theme: Dict[str, Any] | None = None
     allow_paid_inference: bool = False
+    require_ai_video: bool = False
 
     @model_validator(mode="after")
     def enforce_payload_limit(self):
@@ -271,7 +272,12 @@ def _render_artifact(
     }
     if provider:
         headers["X-Aurora-Provider"] = provider
-    headers["X-Aurora-Artifact-Status"] = "placeholder" if engine_type == "image" and provider == "local-fallback" else "generated"
+    if engine_type == "video" and provider == "huggingface-zerogpu-ltx-2.3":
+        headers["X-Aurora-Artifact-Status"] = "ai-generated"
+    elif engine_type == "video" and provider == "local-slideshow":
+        headers["X-Aurora-Artifact-Status"] = "local-fallback"
+    else:
+        headers["X-Aurora-Artifact-Status"] = "placeholder" if engine_type == "image" and provider == "local-fallback" else "generated"
 
     return FileResponse(
         path=final_path,
@@ -595,6 +601,14 @@ def smart_create(req: SmartRequest, _: None = Depends(guard)) -> FileResponse:
             status_code=503,
             detail="AI planner could not generate a blueprint. Check provider keys or quotas.",
         )
+    if req.engine_type == "video":
+        prompt_text = req.prompt.lower()
+        explicit_ai_video = any(term in prompt_text for term in (
+            "genuine ai video", "real ai video", "ai-generated video",
+            "text-to-video", "text to video", "ltx-2.3", "no slideshow",
+            "no ken burns", "ai video only",
+        ))
+        data = {**data, "require_ai_video": bool(req.require_ai_video or explicit_ai_video)}
     return _render_artifact(req.engine_type, title, data, req.theme, req.allow_paid_inference)
 
 

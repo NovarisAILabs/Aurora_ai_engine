@@ -210,7 +210,10 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 | `AURORA_IMAGE_QUALITY` | Pollinations image quality hint; default `high` |
 | `AURORA_LOCAL_IMAGE_MODEL` | Optional local Diffusers image model ID, e.g. `black-forest-labs/FLUX.1-schnell` |
 | `AURORA_VIDEO_PROVIDER` | Legacy single-provider override: `local`, `wan_diffusers`, `pollinations`, `fal`, or `huggingface_providers` |
-| `AURORA_VIDEO_PROVIDERS` | Ordered provider chain; default `fal,huggingface_providers,pollinations,local` |
+| `AURORA_VIDEO_PROVIDERS` | Ordered provider chain; default `huggingface_zerogpu,fal,huggingface_providers,pollinations,local` |
+| `AURORA_HF_ZEROGPU_ENABLED` | Enables the LTX-2.3 ZeroGPU Gradio provider; defaults to `false` |
+| `AURORA_HF_ZEROGPU_SPACE` / `AURORA_HF_ZEROGPU_API` | Space and Gradio endpoint; defaults to `Lightricks/LTX-2-3` and `/generate_video` |
+| `require_ai_video` | Set `true` in video creation data to require LTX-2.3; errors are returned instead of silently falling back |
 | `AURORA_HF_IMAGE_MODEL` / `AURORA_HF_VIDEO_MODEL` | Hugging Face Inference Providers model IDs |
 | `AURORA_HF_IMAGE_PROVIDER` / `AURORA_HF_VIDEO_PROVIDER` | Provider route (`auto` by default; may be set to a supported provider) |
 | `AURORA_HF_IMAGE_TIMEOUT` / `AURORA_HF_VIDEO_TIMEOUT` | Hugging Face client timeout in seconds |

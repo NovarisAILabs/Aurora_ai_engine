@@ -9,6 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import json
+import hashlib
+import subprocess
 import tempfile
 import threading
 import urllib.parse
@@ -44,8 +47,17 @@ class VideoEngine:
     def build(self, title: str, data: dict, theme: dict | None = None) -> Path:
         # Keep the legacy single-provider setting working; otherwise use the
         # configurable multi-provider chain and always retain the local renderer.
+        strict_ai = bool(
+            data.get("require_ai_video")
+            or str(data.get("video_mode", "")).lower() == "ai_only"
+            or str(data.get("generation_mode", "")).lower() == "ai_only"
+        )
         selected = os.getenv("AURORA_VIDEO_PROVIDER", "").strip().lower()
-        if selected:
+        if strict_ai:
+            # Explicit AI-only requests must never silently degrade to a slideshow
+            # or a different provider. The selected LTX adapter owns the failure.
+            providers = ["huggingface_zerogpu"]
+        elif selected:
             providers = [selected, "local"]
         else:
             configured = os.getenv(
@@ -80,8 +92,18 @@ class VideoEngine:
                         "wan_diffusers": "wan2.1-diffusers",
                     }.get(provider, provider)
                     return remote_path
-            except Exception as exc:  # provider outages must not disable the local renderer
+            except Exception as exc:  # provider outages must not disable ordinary local rendering
                 log.warning("Video provider %s failed (%s); trying the next provider.", provider, type(exc).__name__)
+                if strict_ai:
+                    raise ValidationError(f"AI-only video generation failed via {provider}: {exc}") from exc
+            if strict_ai and remote_path is None:
+                raise ValidationError(
+                    "AI-only video generation did not return a generated video. "
+                    "Check AURORA_HF_ZEROGPU_ENABLED, HF_TOKEN2/HF_TOKEN, Space availability, and logs."
+                )
+
+        if strict_ai:
+            raise ValidationError("AI-only video generation could not be completed; no fallback was used.")
 
         self.last_provider = "local-slideshow"
         scenes = data.get("scenes") or [{"prompt": title, "narration": title}]
@@ -285,16 +307,64 @@ class VideoEngine:
 
 
 
+    @staticmethod
+    def _verify_generative_mp4(path: Path) -> None:
+        """Fail closed unless the MP4 decodes and contains changing video frames."""
+        if path.stat().st_size < 5000 or path.stat().st_size > 100_000_000:
+            raise ValidationError("Hugging Face ZeroGPU returned an empty or oversized MP4.")
+        with path.open("rb") as stream:
+            stream.seek(4)
+            if stream.read(4) != b"ftyp":
+                raise ValidationError("Hugging Face ZeroGPU returned an invalid MP4 container.")
+        try:
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=codec_type,duration,nb_frames:format=duration",
+                 "-of", "json", str(path)],
+                capture_output=True, text=True, timeout=20, check=True,
+            )
+            metadata = json.loads(probe.stdout or "{}")
+            streams = metadata.get("streams") or []
+            if not streams or streams[0].get("codec_type") != "video":
+                raise ValidationError("Hugging Face output contains no decodable video stream.")
+            duration = float(streams[0].get("duration") or metadata.get("format", {}).get("duration") or 0)
+            if duration < 0.5:
+                raise ValidationError("Hugging Face output is too short to verify as a video.")
+            frame_hashes = []
+            for timestamp in (min(0.25, duration / 4), max(0.25, duration - 0.25)):
+                decoded = subprocess.run(
+                    ["ffmpeg", "-v", "error", "-ss", str(timestamp), "-i", str(path),
+                     "-frames:v", "1", "-vf", "scale=32:32", "-f", "rawvideo",
+                     "-pix_fmt", "rgb24", "pipe:1"],
+                    capture_output=True, timeout=20, check=True,
+                )
+                if not decoded.stdout:
+                    raise ValidationError("Hugging Face output contains undecodable video frames.")
+                frame_hashes.append(hashlib.sha256(decoded.stdout).digest())
+            if frame_hashes[0] == frame_hashes[1]:
+                raise ValidationError(
+                    "Hugging Face output has identical sampled frames; refusing to label a static-image conversion as AI video."
+                )
+        except ValidationError:
+            raise
+        except (FileNotFoundError, subprocess.SubprocessError, ValueError, json.JSONDecodeError) as exc:
+            raise ValidationError(
+                f"Could not verify generated video frames ({type(exc).__name__}); ffmpeg and ffprobe are required."
+            ) from exc
+
     def _build_hf_zerogpu_video(self, title: str, data: dict) -> Path | None:
-        """Generate real AI video through an explicitly enabled HF ZeroGPU Gradio Space."""
+        """Generate real text-to-video through the verified LTX-2.3 Gradio Space."""
         enabled = os.getenv("AURORA_HF_ZEROGPU_ENABLED", "false").strip().lower()
+        strict_ai = bool(data.get("require_ai_video"))
         if enabled not in {"1", "true", "yes"}:
+            if strict_ai:
+                raise ValidationError("Hugging Face ZeroGPU is disabled; set AURORA_HF_ZEROGPU_ENABLED=true.")
             return None
         token = os.getenv("HF_TOKEN2") or os.getenv("HF_TOKEN")
         if not token:
-            log.warning("Hugging Face ZeroGPU requires HF_TOKEN2 or HF_TOKEN; skipping.")
+            if strict_ai:
+                raise ValidationError("Hugging Face ZeroGPU needs HF_TOKEN2 or HF_TOKEN; no token value is logged.")
             return None
-
         space = os.getenv("AURORA_HF_ZEROGPU_SPACE", "Lightricks/LTX-2-3").strip()
         api_name = os.getenv("AURORA_HF_ZEROGPU_API", "/generate_video").strip()
         scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
@@ -303,49 +373,62 @@ class VideoEngine:
             for scene in scenes if isinstance(scene, dict)
         ) or title).strip()[:2000]
         if not prompt:
-            return None
-
+            raise ValidationError("A non-empty text-to-video prompt is required.")
         try:
-            duration = float(os.getenv("AURORA_HF_ZEROGPU_DURATION", "2"))
+            duration = float(data.get("duration", os.getenv("AURORA_HF_ZEROGPU_DURATION", "2")))
         except (TypeError, ValueError):
             duration = 2.0
-        duration = min(5.0, max(1.0, duration))
+        duration = min(10.0, max(1.0, duration))
         output_path: Path | None = None
         try:
             from gradio_client import Client
-
             client = Client(space, token=token, verbose=False)
+            # Current Space app.py order: input_image, prompt, duration,
+            # enhance_prompt, seed, randomize_seed, height, width.
             result = client.predict(
                 None, prompt, duration, True,
-                int(data.get("seed", 42)), True, 512, 768,
+                int(data.get("seed", 42)), True, 1024, 1536,
                 api_name=api_name,
             )
             video_result = result[0] if isinstance(result, (tuple, list)) else result
             if isinstance(video_result, dict):
-                video_result = video_result.get("path") or video_result.get("name") or video_result.get("url")
+                video_result = (video_result.get("video") or video_result.get("path")
+                                or video_result.get("name") or video_result.get("url"))
+                if isinstance(video_result, dict):
+                    video_result = video_result.get("path") or video_result.get("url")
             if isinstance(video_result, (bytes, bytearray)):
                 raw = bytes(video_result)
             elif isinstance(video_result, (str, os.PathLike)) and Path(video_result).is_file():
                 raw = Path(video_result).read_bytes()
             else:
-                raise ValidationError("Hugging Face ZeroGPU did not return a downloadable MP4 file.")
-
+                raise ValidationError("Hugging Face returned no local video file; check the Space queue and Gradio response.")
             if len(raw) > 100_000_000:
                 raise ValidationError("Hugging Face ZeroGPU video exceeds the 100 MB output limit.")
             handle = tempfile.NamedTemporaryFile(delete=False, suffix=self.extension)
             output_path = Path(handle.name)
             with handle:
                 handle.write(raw)
-            with output_path.open("rb") as video_file:
-                video_file.seek(4)
-                if output_path.stat().st_size < 5000 or video_file.read(4) != b"ftyp":
-                    raise ValidationError("Hugging Face ZeroGPU returned an invalid MP4.")
+            self._verify_generative_mp4(output_path)
             return output_path
-        except Exception as exc:  # noqa: BLE001 - preserve provider failover
-            log.warning("Hugging Face ZeroGPU video generation failed (%s)", type(exc).__name__)
+        except ValidationError:
             if output_path:
                 output_path.unlink(missing_ok=True)
-            return None
+            raise
+        except Exception as exc:  # surface auth, queue, quota, timeout and endpoint errors to callers
+            if output_path:
+                output_path.unlink(missing_ok=True)
+            message = str(exc).replace(token, "[REDACTED]")[:500]
+            status = getattr(exc, "status_code", None)
+            category = "provider error"
+            lowered = message.lower()
+            if status in (401, 403) or "unauthorized" in lowered or "forbidden" in lowered:
+                category = "authentication/permission error"
+            elif status == 429 or "quota" in lowered or "rate limit" in lowered or "queue" in lowered:
+                category = "quota/queue error"
+            elif "timeout" in lowered or "timed out" in lowered:
+                category = "timeout"
+            log.exception("Hugging Face ZeroGPU %s", category)
+            raise ValidationError(f"Hugging Face ZeroGPU {category} ({type(exc).__name__}): {message}") from exc
 
     def _build_fal_video(self, title: str, data: dict) -> Path | None:
         """Generate video on a separately hosted fal GPU endpoint; opt-in and may be billable."""
