@@ -328,3 +328,12 @@ AURORA exposes a separate media-reference pipeline for uploads that need to be r
 References are UUIDs, not file paths or URLs. They expire after six hours, are limited to uploads of 20 MB, and are stored under the service's temporary media directory. The store prunes expired references during uploads, writes payloads and metadata atomically, and caps active references at 500 by default (`AURORA_MAX_MEDIA_REFERENCES` can lower or raise that bound). The service never fetches arbitrary user-supplied media URLs. Image inspection without a vision model reports technical properties only. With both approval gates enabled, image captioning uses the configured Hugging Face vision model; audio can be transcribed with the configured speech model; and video can be sampled at up to three key frames for visual descriptions. Audio/video metadata is reported through ffprobe when available. These hosted semantic operations are optional, bounded, and may incur provider usage charges; they are never silently enabled.
 
 For image captioning and sampled video key-frame descriptions, configure `HF_TOKEN2` (or `HF_TOKEN`) and optionally `AURORA_HF_VISION_MODEL` / `AURORA_HF_VISION_PROVIDER`. Audio transcription uses `AURORA_HF_ASR_MODEL` (default `openai/whisper-large-v3-turbo`). Image-to-image uses `AURORA_HF_IMAGE_TO_IMAGE_MODEL` (default `timbrooks/instruct-pix2pix`). These hosted inference paths remain disabled unless `AURORA_ALLOW_PAID_INFERENCE=true` and the request explicitly sets `allow_paid_inference=true`.
+
+
+
+## Production observability and scheduled monitoring
+
+- `GET /ops/metrics` returns process uptime, in-flight requests, total requests, server-error totals, per-route status counts, and bounded p50/p95/max latency samples. It stores only route templates and aggregate counters; it does not retain request bodies, query strings, client IP addresses, credentials, or generated content.
+- The telemetry is process-local and resets when the service restarts. It is intended for lightweight operational visibility, not as a replacement for durable metrics storage or distributed tracing.
+- GitHub Actions workflow **AURORA Production Monitor** checks `/health`, `/readyz`, `/ops/metrics`, and the seven-engine inventory every 30 minutes. It retries transient failures, writes a JSON report, and uploads that report as a short-lived workflow artifact. It performs read-only checks and never generates media or calls paid inference.
+- Run the monitor manually from **Actions → AURORA Production Monitor → Run workflow** to check production on demand.
