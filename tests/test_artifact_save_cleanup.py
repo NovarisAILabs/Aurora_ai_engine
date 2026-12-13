@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from pptx import Presentation
+from pptx.presentation import Presentation as PresentationClass
 
 from engines import design, presentation
 
@@ -35,7 +35,7 @@ def test_presentation_output_is_removed_when_pptx_save_fails(tmp_path, monkeypat
     def fail_save(self, *args, **kwargs):
         raise OSError("simulated presentation write failure")
 
-    monkeypatch.setattr(Presentation, "save", fail_save)
+    monkeypatch.setattr(PresentationClass, "save", fail_save)
     with pytest.raises(OSError, match="simulated presentation write failure"):
         presentation.PresentationEngine().build(
             "Cleanup test",
