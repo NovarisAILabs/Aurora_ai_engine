@@ -177,3 +177,40 @@ def test_explicit_source_language_is_not_overridden_by_provider_detection(monkey
     result = engine.translate_text("Bonjour", "en", "fr")
     assert result["source_language"] == "fr"
     assert result["source_language_detection"]["method"] == "provided"
+
+
+def test_language_detection_is_repeatable_for_same_input():
+    text = "Bonjour, je m'appelle Marie. Je suis heureuse de vous rencontrer aujourd'hui."
+    first = engine.detect_language(text)
+    second = engine.detect_language(text)
+    assert first == second
+
+
+def test_batch_translation_preserves_order_and_reports_partial_failures(monkeypatch):
+    def fake_translate(text, target, source):
+        if text == "bad item":
+            raise engine.TranslationProviderError("Provider rejected this item.")
+        return {
+            "translated_text": f"{target}:{text}",
+            "source_language": "en",
+            "target_language": target,
+            "source_language_detection": {"language": "en", "confidence": 1.0, "method": "provided"},
+            "provider": "test",
+            "fallback_providers_tried": [],
+        }
+
+    monkeypatch.setattr(engine, "translate_text", fake_translate)
+    result = engine.translate_batch(["first", "bad item", "third"], "yo", "en")
+    assert result["count"] == 3
+    assert result["succeeded"] == 2
+    assert result["failed"] == 1
+    assert [item["index"] for item in result["results"]] == [0, 1, 2]
+    assert [item["status"] for item in result["results"]] == ["completed", "failed", "completed"]
+    assert result["results"][2]["translated_text"] == "yo:third"
+
+
+def test_batch_translation_rejects_empty_or_oversized_batches():
+    with pytest.raises(ValueError):
+        engine.translate_batch([], "fr")
+    with pytest.raises(ValueError):
+        engine.translate_batch(["hello"] * 51, "fr")
