@@ -170,6 +170,43 @@ def run_case(base_url: str, timeout: int, case: tuple[str, str, dict[str, Any], 
         raise RuntimeError(f"{engine} request failed: {exc.reason}") from exc
 
 
+def run_workflow(base_url: str, timeout: int) -> tuple[str, int, str]:
+    payload = {
+        "title": "AURORA workflow smoke test",
+        "tasks": [
+            {"engine_type": "design", "title": "Workflow banner", "data": {"kind": "banner", "message": "Workflow passed"}},
+            {"engine_type": "document", "title": "Workflow brief", "data": {"sections": [{"heading": "Workflow check", "paragraphs": ["The workflow produced this document."]}]}},
+        ],
+    }
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/api/v1/workflow-create",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/zip"},
+        method="POST",
+    )
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read()
+            if response.headers.get("X-Aurora-Engine") != "workflow":
+                raise ValueError("Workflow response is missing its engine header.")
+            if response.headers.get("X-Aurora-Artifact-Count") != "2":
+                raise ValueError("Workflow response did not report two artifacts.")
+            validate_artifact("zip", body)
+            with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+                if manifest.get("status") != "completed" or len(manifest.get("artifacts", [])) != 2:
+                    raise ValueError("Workflow manifest is incomplete.")
+                if archive.testzip():
+                    raise ValueError("Workflow bundle failed ZIP integrity validation.")
+            elapsed = int((time.monotonic() - started) * 1000)
+            return "PASS", len(body), f"workflow bundle ({elapsed} ms)"
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(2000).decode("utf-8", "replace")
+        raise RuntimeError(f"workflow returned HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"workflow request failed: {exc.reason}") from exc
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -213,8 +250,16 @@ def main() -> int:
             failures += 1
             print(f"[FAIL] {case[0]}: {exc}", file=sys.stderr)
 
-    passed = len(CASES) - failures
-    print(f"\nResult: {passed}/{len(CASES)} checks passed.")
+    try:
+        status, size, label = run_workflow(args.base_url, args.timeout)
+        print(f"[{status}] {label} — {size:,} bytes")
+    except Exception as exc:
+        failures += 1
+        print(f"[FAIL] workflow: {exc}", file=sys.stderr)
+
+    total = len(CASES) + 1
+    passed = total - failures
+    print(f"\nResult: {passed}/{total} checks passed.")
     return 0 if failures == 0 else 1
 
 
