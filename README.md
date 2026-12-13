@@ -194,7 +194,7 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 | Variable | Purpose |
 | --- | --- |
 | `HF_TOKEN` | Enables the Hugging Face image inference provider; check current provider billing before use |
-| `AURORA_IMAGE_PROVIDERS` | Provider order, default `pollinations_v2,huggingface,diffusers,pollinations` |
+| `AURORA_IMAGE_PROVIDERS` | Provider order, default `diffusers,pollinations` |
 | `POLLINATIONS_API_KEY` | Enables current Pollinations image API and optional hosted video generation; usage may be billable |
 | `AURORA_POLLINATIONS_IMAGE_MODEL` | Image model ID; default `black-forest-labs/flux.1-schnell` |
 | `AURORA_IMAGE_QUALITY` | Pollinations image quality hint; default `high` |
