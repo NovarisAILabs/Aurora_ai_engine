@@ -238,7 +238,8 @@ class ImageEngine:
         url = f"https://image.pollinations.ai/prompt/{encoded}"
         params = {"width": width, "height": height, "seed": seed, "nologo": "true"}
         resp = self._request_with_retry(
-            "GET", url, params=params, headers={"User-Agent": _USER_AGENT}, timeout=40
+            "GET", url, params=params, headers={"User-Agent": _USER_AGENT},
+            timeout=50, attempts=3,
         )
         if resp is not None and "image" in resp.headers.get("Content-Type", "") and len(resp.content) > 1024:
             return resp.content
