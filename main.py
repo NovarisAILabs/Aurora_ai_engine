@@ -205,7 +205,7 @@ def _render_artifact(
         if engine_type in UNAVAILABLE:
             raise HTTPException(
                 status_code=503,
-                detail=f"Engine '{engine_type}' is unavailable on this server: {UNAVAILABLE[engine_type]}",
+                detail=f"Engine '{engine_type}' is unavailable on this server. Check server logs for details.",
             )
         raise HTTPException(status_code=400, detail=f"Unknown engine_type: {engine_type}")
 
@@ -279,7 +279,7 @@ def health() -> dict:
         "service": "AURORA Creation Engine",
         "version": VERSION,
         "engines": sorted(ENGINES.keys()),
-        "unavailable": UNAVAILABLE,
+        "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
         "auth_required": bool(API_KEY),
         "image_provider_hf": bool(os.getenv("HF_TOKEN")),
         "planner_groq": bool(os.getenv("GROQ_API_KEY")),
