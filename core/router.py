@@ -192,7 +192,7 @@ def _video(prompt: str) -> dict[str, Any]:
     match = re.search(r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b", prompt, flags=re.I)
     requested = int(round(float(match.group(1)))) if match else 12
     total_duration = max(2, min(requested, 90))
-    scene_count = min(3, max(1, (total_duration + 29) // 30), max(1, total_duration // 2))
+    scene_count = min(3, max(1, total_duration // 2))
     quotient, remainder = divmod(total_duration, scene_count)
     durations = [quotient + (1 if index < remainder else 0) for index in range(scene_count)]
     templates = [
