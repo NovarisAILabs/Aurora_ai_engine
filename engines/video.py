@@ -220,8 +220,6 @@ class VideoEngine:
             raise
 
     def _build_wan_diffusers_video(self, title: str, data: dict) -> Path:
-
-    def _build_wan_diffusers_video(self, title: str, data: dict) -> Path:
         """Run the open Wan2.1 1.3B model locally; requires CUDA and optional ML packages."""
         try:
             import torch
