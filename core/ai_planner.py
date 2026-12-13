@@ -61,18 +61,30 @@ def plan_blueprint(engine_type: str, user_prompt: str) -> dict | None:
         logger.warning("No system instructions for engine_type=%r", engine_type)
         return None
 
-    raw = _call_groq(sys_prompt, user_prompt) or _call_gemini(sys_prompt, user_prompt) or _call_pollinations_text(sys_prompt, user_prompt)
-    if not raw:
-        logger.error("All AI providers failed for engine_type=%r", engine_type)
-        return None
+    # Validate each provider response before accepting it. A syntactically invalid
+    # response must not prevent the next provider from being tried.
+    provider_calls = (
+        ("groq", _call_groq),
+        ("gemini", _call_gemini),
+        ("pollinations", _call_pollinations_text),
+    )
+    for provider_name, call_provider in provider_calls:
+        raw = call_provider(sys_prompt, user_prompt)
+        if not raw:
+            continue
+        parsed = _parse_json(raw)
+        if not isinstance(parsed, dict):
+            logger.warning("%s returned a non-object or malformed blueprint; failing over", provider_name)
+            continue
+        if not isinstance(parsed.get("data"), dict):
+            logger.warning("%s blueprint has no object-valued data; failing over", provider_name)
+            continue
+        parsed["engine_type"] = engine_type
+        parsed["title"] = str(parsed.get("title") or user_prompt[:120])[:200]
+        return parsed
 
-    parsed = _parse_json(raw)
-    if parsed is None:
-        logger.error("Could not parse JSON from provider response for engine_type=%r", engine_type)
-        return None
-
-    parsed["engine_type"] = engine_type
-    return parsed
+    logger.error("All AI providers failed validation for engine_type=%r", engine_type)
+    return None
 
 
 def _parse_json(raw: str) -> dict | None:
@@ -87,7 +99,7 @@ def _parse_json(raw: str) -> dict | None:
         start, end = cleaned.find("{"), cleaned.rfind("}")
         if start != -1 and end != -1:
             cleaned = cleaned[start : end + 1]
-        return json.loads(cleaned)
+        parsed = json.loads(cleaned)\n        return parsed if isinstance(parsed, dict) else None
     except Exception as exc:
         logger.warning("JSON parse error: %s", exc)
         return None
