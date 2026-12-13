@@ -8,3 +8,4 @@ Pillow==11.1.0
 requests
 edge-tts
 moviepy==1.0.3
+fpdf2==2.8.2
