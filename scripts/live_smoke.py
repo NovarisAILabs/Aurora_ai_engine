@@ -234,6 +234,75 @@ def run_workflow(base_url: str, timeout: int) -> tuple[str, int, str]:
     except urllib.error.URLError as exc:
         raise RuntimeError(f"workflow request failed: {exc.reason}") from exc
 
+def run_smart_code_case(base_url: str, timeout: int) -> tuple[str, int, str]:
+    """Exercise the real planner-to-code path, including its no-provider fallback."""
+    payload = {
+        "engine_type": "code",
+        "prompt": "Create a Python school management application for students, teachers, subjects, attendance and grades.",
+        "allow_paid_inference": False,
+    }
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/api/v1/smart-create",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/zip"},
+        method="POST",
+    )
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read()
+            if response.headers.get("X-Aurora-Engine") != "code":
+                raise ValueError("Smart Create did not return the code engine header.")
+            validate_artifact("zip", body)
+            with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                names = set(archive.namelist())
+                required = {"app.py", "tests/test_app.py", "requirements.txt"}
+                missing = sorted(required - names)
+                if missing:
+                    raise ValueError(f"Smart Create code bundle is missing expected starter files: {', '.join(missing)}.")
+                if archive.testzip():
+                    raise ValueError("Smart Create code bundle failed ZIP integrity validation.")
+            elapsed = int((time.monotonic() - started) * 1000)
+            return "PASS", len(body), f"smart-create code planner ({elapsed} ms)"
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(2000).decode("utf-8", "replace")
+        raise RuntimeError(f"smart-create code returned HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"smart-create code request failed: {exc.reason}") from exc
+
+
+def run_smart_image_case(base_url: str, timeout: int) -> tuple[str, int, str]:
+    """Require a real image from Smart Create; a labelled placeholder is a failure."""
+    payload = {
+        "engine_type": "image",
+        "prompt": "A polished colourful editorial illustration of a bright sunrise over a green landscape.",
+        "allow_paid_inference": False,
+    }
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}/api/v1/smart-create",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "image/png"},
+        method="POST",
+    )
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read()
+            if response.headers.get("X-Aurora-Engine") != "image":
+                raise ValueError("Smart Create did not return the image engine header.")
+            if response.headers.get("X-Aurora-Artifact-Status") == "placeholder" or response.headers.get("X-Aurora-Provider") == "local-fallback":
+                raise ValueError("The image provider returned a labelled placeholder; real image generation is still unavailable.")
+            validate_artifact("png", body)
+            elapsed = int((time.monotonic() - started) * 1000)
+            provider = response.headers.get("X-Aurora-Provider", "not reported")
+            return "PASS", len(body), f"smart-create image ({elapsed} ms, provider={provider})"
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(2000).decode("utf-8", "replace")
+        raise RuntimeError(f"smart-create image returned HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"smart-create image request failed: {exc.reason}") from exc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -293,7 +362,15 @@ def main() -> int:
         failures += 1
         print(f"[FAIL] workflow: {exc}", file=sys.stderr)
 
-    total = len(CASES) + 1
+    for smart_case in (run_smart_code_case, run_smart_image_case):
+        try:
+            status, size, label = smart_case(args.base_url, args.timeout)
+            print(f"[{status}] {label} — {size:,} bytes")
+        except Exception as exc:
+            failures += 1
+            print(f"[FAIL] {smart_case.__name__}: {exc}", file=sys.stderr)
+
+    total = len(CASES) + 3
     passed = total - failures
     print(f"\nResult: {passed}/{total} checks passed.")
     return 0 if failures == 0 else 1
