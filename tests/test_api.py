@@ -490,3 +490,29 @@ def test_audio_speech_route_returns_mp3(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.headers["content-type"] == "audio/mpeg"
     assert response.content.startswith(b"ID3")
+
+
+def test_translate_uploaded_text_file_to_docx(monkeypatch):
+    monkeypatch.setattr(main, "translate_text", lambda text, target, source: {
+        "translated_text": "Bonjour tout le monde.",
+        "source_language": "en", "target_language": target, "provider": "google",
+    })
+    response = client.post(
+        "/api/v1/translate/file",
+        data={"target_language": "fr", "source_language": "auto", "output_format": "docx", "include_original": "true"},
+        files={"file": ("welcome.txt", b"Hello everyone, welcome to AURORA.", "text/plain")},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["x-aurora-engine"] == "document"
+    assert response.headers["content-type"].startswith("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    assert len(response.content) > 1000
+
+
+def test_translate_file_rejects_unsupported_extensions():
+    response = client.post(
+        "/api/v1/translate/file",
+        data={"target_language": "fr"},
+        files={"file": ("image.png", b"not-an-image", "image/png")},
+    )
+    assert response.status_code == 422
+    assert "supported translation uploads" in response.json()["detail"].lower()
