@@ -209,11 +209,11 @@ def test_runtime_metrics_endpoint_exposes_bounded_aggregate_data():
     assert "query" not in response.text.lower()
 
 
-def test_capability_catalogue_exposes_all_fifteen_families():
+def test_capability_catalogue_exposes_all_sixteen_families():
     response = client.get("/api/v1/capabilities")
     assert response.status_code == 200
     body = response.json()
-    assert body["capability_count"] == 15
+    assert body["capability_count"] == 16
     assert body["planned"] >= 1
     items = {item["id"]: item for item in body["capabilities"]}
     assert items["software"]["status"] == "available"
