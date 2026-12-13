@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import zipfile
 
@@ -38,7 +39,7 @@ def package(files: dict[str, bytes]) -> bytes:
 def test_office_artifacts_require_expected_package_parts_and_valid_xml(kind: str) -> None:
     files = dict(OFFICE_FILES[kind])
     # Ensure the fixture also passes the production minimum-size boundary.
-    files["padding.txt"] = b"verified office package " * 30
+    files["padding.txt"] = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(48))
     validate_artifact(kind, package(files))
 
 
@@ -51,7 +52,7 @@ def test_office_artifacts_reject_generic_zip(kind: str) -> None:
 def test_office_artifacts_reject_malformed_required_xml() -> None:
     files = dict(OFFICE_FILES["docx"])
     files["word/document.xml"] = b"<document>"
-    files["padding.txt"] = b"x" * 700
+    files["padding.txt"] = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(48))
     with pytest.raises(ValueError, match="invalid XML"):
         validate_artifact("docx", package(files))
 
