@@ -27,6 +27,13 @@ export class AuroraClient {
   translate(text: string, targetLanguage: string, sourceLanguage?: string): Promise<any>;
   translateDocument(text: string, targetLanguage: string, sourceLanguage?: string, options?: Record<string, unknown>): Promise<Artifact>;
   translateBatch(texts: string[], targetLanguage: string, sourceLanguage?: string): Promise<any>;
+  translateFile(file: Blob, targetLanguage: string, options?: { sourceLanguage?: string; outputFormat?: "docx" | "pdf"; includeOriginal?: boolean }): Promise<Artifact>;
+  educationLesson(topic: string, level?: "beginner" | "intermediate" | "advanced", options?: Record<string, unknown>): Promise<any>;
+  educationQuiz(topic: string, options?: Record<string, unknown>): Promise<any>;
+  supportAnswer(question: string, knowledge: Array<Record<string, unknown>>, maxSources?: number): Promise<any>;
+  analyzeBusinessMetrics(metrics: Array<Record<string, unknown>>): Promise<any>;
+  planAgentTask(goal: string, actions: string[]): Promise<any>;
+  researchPack(query: string, options?: Record<string, unknown>): Promise<Artifact>;
   detectLanguage(text: string): Promise<any>;
   translationLanguages(): Promise<any>;
   synthesizeSpeech(text: string, voice?: string, rate?: string): Promise<Artifact>;
