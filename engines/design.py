@@ -50,7 +50,6 @@ class DesignEngine:
                 with Image.open(visual_path) as generated:
                     background = ImageOps.fit(generated.convert("RGB"), (width, height))
                 img.paste(background, (0, 0))
-                # Keep generated imagery visible while preserving contrast for overlaid copy and charts.
                 wash = Image.new("RGBA", (width, height), (255, 255, 255, 112))
                 img = Image.alpha_composite(img.convert("RGBA"), wash).convert("RGB")
             finally:
@@ -75,9 +74,13 @@ class DesignEngine:
         self._draw_footer(draw, footer, width, height, palette)
 
         path = Validator.temp_path(self.extension)
-        img.save(path, format="PNG")
-        Validator.verify_file(path, self.extension)
-        return path
+        try:
+            img.save(path, format="PNG")
+            Validator.verify_file(path, self.extension)
+            return path
+        except Exception:
+            Validator.clean_temp_files(path)
+            raise
 
     def _resolve_series(self, data: Dict[str, Any]) -> tuple[List[str], List[float]]:
         rows = data.get("rows")
