@@ -123,8 +123,11 @@ SIGNATURES = {
 
 
 def validate_artifact(kind: str, body: bytes) -> None:
-    if len(body) < 512:
-        raise ValueError(f"Artifact too small ({len(body)} bytes).")
+    # Small source-only ZIPs can be perfectly valid; the API's ZIP boundary
+    # uses a 64-byte minimum. Keep larger minimums for rendered media.
+    minimum_size = 64 if kind == "zip" else 512
+    if len(body) < minimum_size:
+        raise ValueError(f"Artifact too small ({len(body)} bytes; minimum {minimum_size}).")
     if not SIGNATURES[kind](body):
         raise ValueError(f"Artifact does not have a valid {kind.upper()} signature.")
     if kind == "zip":
