@@ -99,3 +99,30 @@ def test_azure_translator_adapter_uses_target_and_region(monkeypatch):
     assert result["text"] == "Bawo"
     assert captured["params"]["to"] == "yo"
     assert captured["headers"]["Ocp-Apim-Subscription-Region"] == "westeurope"
+
+
+def test_groq_translation_adapter_uses_existing_planner_key(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    captured = {}
+    class Response:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"choices": [{"message": {"content": "Hola"}}]}
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return Response()
+    monkeypatch.setattr(engine.requests, "post", fake_post)
+    result = engine._translate_groq("Hello", "en", "es")
+    assert result["text"] == "Hola"
+    assert captured["headers"]["Authorization"] == "Bearer groq-test"
+    assert "Translate the supplied text" in captured["json"]["messages"][1]["content"]
+
+
+def test_gemini_only_provider_has_no_fabricated_language_catalogue(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test")
+    for key in ("DEEPL_API_KEY", "GOOGLE_TRANSLATE_API_KEY", "LIBRETRANSLATE_URL", "AZURE_TRANSLATOR_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    result = engine.list_languages()
+    assert result["languages"] == []
+    assert result["providers_without_public_catalogue"] == ["gemini"]
