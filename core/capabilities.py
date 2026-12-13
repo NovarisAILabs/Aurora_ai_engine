@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 CAPABILITIES: tuple[dict[str, Any], ...] = (
-    {"id": "research", "name": "Research and discovery", "status": "partial", "configured": False, "engines": [], "endpoints": ["/api/v1/research/search"], "description": "Multi-provider source discovery with URL provenance and deduplication. Requires a configured search provider; source fact-checking is not automatic."},
+    {"id": "research", "name": "Research and discovery", "status": "partial", "configured": False, "engines": [], "endpoints": ["/api/v1/research/search", "/api/v1/research/pack"], "description": "Multi-provider source discovery with URL provenance and deduplication. Requires a configured search provider; source fact-checking is not automatic."},
     {"id": "software", "name": "Software and development", "status": "available", "engines": ["code"], "endpoints": ["/api/v1/smart-create", "/api/v1/create", "/api/v1/jobs"], "description": "Generate and package source projects; generated code is not executed by the service."},
     {"id": "data", "name": "Data and mathematics", "status": "available", "engines": ["spreadsheet", "design"], "endpoints": ["/api/v1/math/summarize", "/api/v1/math/evaluate", "/api/v1/create"], "description": "Spreadsheet creation, charting, safe arithmetic and descriptive statistics."},
     {"id": "agents", "name": "Agents and automation", "status": "partial", "engines": [], "endpoints": ["/api/v1/jobs", "/api/v1/workflow-create"], "description": "Tenant-scoped asynchronous artifact jobs and bounded multi-engine workflows. General autonomous agents, schedules and approval policies remain future work."},
