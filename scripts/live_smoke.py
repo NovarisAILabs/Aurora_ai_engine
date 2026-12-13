@@ -314,24 +314,43 @@ def main() -> int:
         "--timeout",
         type=int,
         default=900,
-        help="Per-request timeout in seconds (default: 900 for free Render cold starts/video)",
+        help="Per-generation request timeout in seconds (default: 900)",
+    )
+    parser.add_argument(
+        "--startup-timeout",
+        type=int,
+        default=900,
+        help="Maximum seconds to wait for a deployment/cold start to become ready (default: 900)",
     )
     args = parser.parse_args()
 
-    try:
-        with urllib.request.urlopen(f"{args.base_url.rstrip('/')}/health", timeout=args.timeout) as response:
-            health = json.loads(response.read().decode("utf-8"))
-    except Exception as exc:
-        print(f"FAIL health check: {exc}", file=sys.stderr)
+    # Render free instances may be asleep while a new main-branch commit deploys.
+    # Wait for the new instance to become fully ready instead of racing its startup.
+    deadline = time.monotonic() + args.startup_timeout
+    health: dict[str, Any] | None = None
+    readiness: dict[str, Any] | None = None
+    last_error = "service has not responded yet"
+    while time.monotonic() < deadline:
+        remaining = max(1, int(deadline - time.monotonic()))
+        request_timeout = min(20, remaining)
+        try:
+            with urllib.request.urlopen(f"{args.base_url.rstrip('/')}/health", timeout=request_timeout) as response:
+                health = json.loads(response.read().decode("utf-8"))
+            with urllib.request.urlopen(f"{args.base_url.rstrip('/')}/readyz", timeout=request_timeout) as response:
+                readiness = json.loads(response.read().decode("utf-8"))
+            if response.status == 200 and readiness.get("status") == "ready":
+                break
+            last_error = f"readiness state: {readiness}"
+        except Exception as exc:
+            last_error = str(exc)
+        print(f"Waiting for AURORA readiness: {last_error}", flush=True)
+        time.sleep(min(15, max(1, deadline - time.monotonic())))
+    else:
+        print(f"FAIL: AURORA did not become ready within {args.startup_timeout}s: {last_error}", file=sys.stderr)
         return 2
 
-    try:
-        with urllib.request.urlopen(f"{args.base_url.rstrip('/')}/readyz", timeout=args.timeout) as response:
-            readiness = json.loads(response.read().decode("utf-8"))
-            if response.status != 200 or readiness.get("status") != "ready":
-                raise RuntimeError(f"Readiness gate returned an unexpected state: {readiness}")
-    except Exception as exc:
-        print(f"FAIL readiness gate: {exc}", file=sys.stderr)
+    if health is None or readiness is None:
+        print("FAIL: health/readiness endpoints did not return valid JSON.", file=sys.stderr)
         return 2
 
     print(f"AURORA {health.get('version', 'unknown')} — {health.get('status', 'unknown')} / {readiness.get('status')}")
