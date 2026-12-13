@@ -54,6 +54,7 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | POST | `/api/v1/research/pack` | Generate a research brief, source workbook and slide deck bundle |
 | POST | `/api/v1/translate` | Translate text with automatic source-language detection |
 | POST | `/api/v1/translate/batch` | Translate up to 50 text segments |
+| POST | `/api/v1/translate/document` | Translate text and create a DOCX or PDF artifact |
 | POST | `/api/v1/translate/detect` | Identify the likely language of text |
 | GET | `/api/v1/translate/languages` | List languages supported by configured providers |
 | POST | `/api/v1/audio/speech` | Generate a standalone MP3 speech file |
@@ -383,8 +384,9 @@ Configure one or more provider integrations:
 - `DEEPL_API_KEY` (optionally `DEEPL_API_BASE` for Free or Pro API hosts).
 - `GOOGLE_TRANSLATE_API_KEY`.
 - `LIBRETRANSLATE_URL` and optionally `LIBRETRANSLATE_API_KEY`.
+- `AZURE_TRANSLATOR_KEY` and optionally `AZURE_TRANSLATOR_REGION` / `AZURE_TRANSLATOR_ENDPOINT`.
 
-The API automatically detects source language locally when `source_language` is `auto`. Translation then tries configured providers in order: DeepL, Google Cloud Translation, and LibreTranslate. Provider support differs by language and pair; `GET /api/v1/translate/languages` returns the union of catalogues that configured providers successfully expose. A configured provider may still reject a particular pair or quota. Text is sent only to providers explicitly configured by the operator.
+The API automatically detects source language locally when `source_language` is `auto`. Translation then tries configured providers in order: DeepL, Google Cloud Translation, LibreTranslate, and Azure Translator. Provider support differs by language and pair; `GET /api/v1/translate/languages` returns the union of catalogues that configured providers successfully expose. A configured provider may still reject a particular pair or quota. Text is sent only to providers explicitly configured by the operator.
 
 ```json
 {
