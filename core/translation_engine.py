@@ -204,12 +204,20 @@ def translate_text(text: str, target_language: str, source_language: str = "auto
         try:
             result = calls[provider](value, source, target)
             provider_detected = (result.get("detected_source_language") or "").lower() or None
-            actual_source = provider_detected or detected["language"]
+            actual_source = source.lower() if source != "auto" else (provider_detected or detected["language"])
+            detection_report = detected
+            if source == "auto" and provider_detected and provider_detected != detected["language"]:
+                detection_report = {
+                    "language": provider_detected,
+                    "confidence": None,
+                    "method": f"{provider}-translation-provider",
+                    "local_guess": detected,
+                }
             return {
                 "translated_text": str(result["text"]),
                 "source_language": actual_source,
                 "target_language": target,
-                "source_language_detection": detected,
+                "source_language_detection": detection_report,
                 "provider": provider,
                 "fallback_providers_tried": list(errors),
             }
