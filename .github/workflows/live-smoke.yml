@@ -22,4 +22,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run non-paid live generation checks
-        run: python scripts/live_smoke.py --base-url "${{ inputs.base_url }}" --timeout 900
+        env:
+          AURORA_BASE_URL: ${{ inputs.base_url }}
+        run: python scripts/live_smoke.py --base-url "$AURORA_BASE_URL" --timeout 900
