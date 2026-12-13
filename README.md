@@ -42,7 +42,7 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | --- | --- | --- |
 | GET | `/health` | Liveness status + loaded engines |
 | GET | `/readyz` | Strict readiness gate; returns HTTP 503 if any required engine failed to load |
-| GET | `/api/v1/capabilities` | Live status catalogue for all 15 capability families |
+| GET | `/api/v1/capabilities` | Live status catalogue for all 16 capability families |
 | GET | `/api/v1/engines` | Live status and contract for the seven specialist engines |
 | GET | `/api/v1/providers` | Non-secret provider configuration and engine coverage |
 | POST | `/api/v1/jobs` | Queue an asynchronous artifact or workflow |
