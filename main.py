@@ -151,6 +151,7 @@ EXPOSED_HEADERS = [
     "X-Aurora-Artifact-Status",
     "X-Request-ID",
     "X-Aurora-Research-Source-Count",
+    "X-Aurora-Research-Providers",
 ]
 
 # --------------------------------------------------------------------------- app
@@ -593,7 +594,7 @@ def health() -> dict:
         "engine_registry": REGISTRY.snapshot(),
         "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
         "auth_required": bool(API_KEY or TENANT_KEY_HASHES),
-        "image_provider_hf": bool(os.getenv("HF_TOKEN")),
+        "image_provider_hf": bool(os.getenv("HF_TOKEN2") or os.getenv("HF_TOKEN")),
         "image_provider_fal": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() in {"1", "true", "yes"}),
         "image_provider_pollinations": bool(os.getenv("POLLINATIONS_API_KEY")),
         "image_provider_local": bool(os.getenv("AURORA_LOCAL_IMAGE_MODEL")),
