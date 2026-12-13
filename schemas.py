@@ -127,3 +127,62 @@ class ResearchPackRequest(BaseModel):
     document_format: Literal["docx", "pdf"] = "pdf"
     include_presentation: bool = True
     include_spreadsheet: bool = True
+
+
+class TranslationRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+    target_language: str = Field(min_length=2, max_length=12)
+    source_language: str = Field(default="auto", min_length=2, max_length=12)
+
+
+class TranslationBatchRequest(BaseModel):
+    texts: List[str] = Field(min_length=1, max_length=50)
+    target_language: str = Field(min_length=2, max_length=12)
+    source_language: str = Field(default="auto", min_length=2, max_length=12)
+
+
+class LanguageDetectionRequest(BaseModel):
+    text: str = Field(min_length=3, max_length=20000)
+
+
+class LessonRequest(BaseModel):
+    topic: str = Field(min_length=1, max_length=240)
+    level: Literal["beginner", "intermediate", "advanced"] = "beginner"
+    objectives: List[str] = Field(default_factory=list, max_length=8)
+    source_material: str = Field(default="", max_length=12000)
+
+
+class QuizRequest(BaseModel):
+    topic: str = Field(min_length=1, max_length=240)
+    source_material: str = Field(default="", max_length=12000)
+    question_count: int = Field(default=5, ge=1, le=20)
+
+
+class SupportAnswerRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    knowledge: List[Dict[str, Any]] = Field(min_length=1, max_length=200)
+    max_sources: int = Field(default=3, ge=1, le=5)
+
+
+class BusinessMetricsRequest(BaseModel):
+    metrics: List[Dict[str, Any]] = Field(min_length=1, max_length=500)
+
+
+class AgentPlanRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=1000)
+    actions: List[str] = Field(min_length=1, max_length=12)
+
+
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+    voice: str = Field(default="en-US-AriaNeural", min_length=3, max_length=80)
+    rate: str = Field(default="+0%", pattern=r"^[+-]?(?:[0-9]|[1-9][0-9]|100)%$")
+
+
+class TranslationDocumentRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+    target_language: str = Field(min_length=2, max_length=12)
+    source_language: str = Field(default="auto", min_length=2, max_length=12)
+    title: str = Field(default="Translated document", min_length=1, max_length=160)
+    document_format: Literal["docx", "pdf"] = "docx"
+    include_original: bool = False

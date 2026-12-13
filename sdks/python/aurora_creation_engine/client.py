@@ -104,6 +104,36 @@ class AuroraClient:
     def download_job(self, job_id: str) -> Artifact:
         return self._artifact(self._request("GET", f"/api/v1/jobs/{job_id}/download"))
 
+    def translate(self, text: str, target_language: str, source_language: str = "auto") -> dict[str, Any]:
+        return self._request("POST", "/api/v1/translate", json={
+            "text": text, "target_language": target_language, "source_language": source_language,
+        }).json()
+
+    def translate_document(self, text: str, target_language: str, source_language: str = "auto", **options: Any) -> Artifact:
+        payload = {"text": text, "target_language": target_language, "source_language": source_language, **options}
+        return self._artifact(self._request("POST", "/api/v1/translate/document", json=payload))
+
+    def translate_batch(self, texts: list[str], target_language: str, source_language: str = "auto") -> dict[str, Any]:
+        return self._request("POST", "/api/v1/translate/batch", json={
+            "texts": texts, "target_language": target_language, "source_language": source_language,
+        }).json()
+
+    def detect_language(self, text: str) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/translate/detect", json={"text": text}).json()
+
+    def translation_languages(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/translate/languages").json()
+
+    def synthesize_speech(self, text: str, voice: str = "en-US-AriaNeural", rate: str = "+0%") -> Artifact:
+        return self._artifact(self._request("POST", "/api/v1/audio/speech", json={
+            "text": text, "voice": voice, "rate": rate,
+        }))
+
+    def transcribe_audio(self, media_ref: str, allow_paid_inference: bool = False) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/audio/transcribe", data={
+            "media_ref": media_ref, "allow_paid_inference": str(allow_paid_inference).lower(),
+        }).json()
+
     def research(self, query: str, max_results: int = 10) -> dict[str, Any]:
         return self._request(
             "POST", "/api/v1/research/search",

@@ -13,16 +13,17 @@ CAPABILITIES: tuple[dict[str, Any], ...] = (
     {"id": "design", "name": "Design and creativity", "status": "available", "engines": ["design"], "endpoints": ["/api/v1/create", "/api/v1/smart-create"], "description": "PNG graphics, posters, banners, charts and visual compositions."},
     {"id": "image", "name": "Image intelligence", "status": "partial", "engines": ["image"], "endpoints": ["/api/v1/create", "/api/v1/media/upload", "/api/v1/media/inspect", "/api/v1/media/image-to-image"], "description": "Image generation depends on a reachable configured provider; media inspection and explicitly approved transformations are separate capabilities."},
     {"id": "video", "name": "Video intelligence", "status": "partial", "engines": ["video"], "endpoints": ["/api/v1/create", "/api/v1/smart-create", "/api/v1/media/image-to-video"], "description": "Narrated local motion/slideshow rendering is available; genuine AI video depends on a configured approved provider."},
-    {"id": "audio", "name": "Audio and speech", "status": "partial", "engines": ["video"], "endpoints": ["/api/v1/smart-create"], "description": "Narration can be included in supported video workflows; standalone audio generation and transcription APIs are not yet exposed."},
+    {"id": "audio", "name": "Audio and speech", "status": "partial", "engines": ["video"], "endpoints": ["/api/v1/audio/speech", "/api/v1/audio/transcribe", "/api/v1/media/upload"], "description": "Standalone speech synthesis and approval-gated speech recognition; voice synthesis and recognition depend on external services."},
     {"id": "multimodal", "name": "Multimodal intelligence", "status": "partial", "engines": ["image", "video"], "endpoints": ["/api/v1/media/upload", "/api/v1/media/inspect", "/api/v1/media/image-to-image", "/api/v1/media/image-to-video"], "description": "Image and video upload/inspection paths; broad cross-modal reasoning is not yet exposed."},
-    {"id": "communication", "name": "Communication and support", "status": "planned", "engines": [], "endpoints": [], "description": "Customer-support agents, chatbots and shared knowledge assistants."},
+    {"id": "communication", "name": "Communication and support", "status": "partial", "engines": [], "endpoints": ["/api/v1/support/answer"], "description": "Source-grounded retrieval from caller-supplied knowledge; no persistent hosted chatbot or ticketing connector."},
     {"id": "integrations", "name": "API and integration", "status": "available", "engines": [], "endpoints": ["/openapi.json", "/docs", "/api/v1/capabilities", "/api/v1/providers"], "description": "Versioned HTTP API, OpenAPI schema, provider registry, tenant-scoped key support and usage visibility. SDKs, MCP and outbound webhooks remain future work."},
-    {"id": "education", "name": "Education and learning", "status": "partial", "engines": ["document", "presentation", "spreadsheet"], "endpoints": ["/api/v1/smart-create", "/api/v1/create", "/api/v1/jobs"], "description": "Create learning materials and educational artifacts; adaptive tutoring is not included."},
-    {"id": "business", "name": "Business and operations", "status": "partial", "engines": ["spreadsheet", "document", "presentation", "design"], "endpoints": ["/api/v1/workflow-create", "/api/v1/math/summarize", "/api/v1/jobs", "/api/v1/usage"], "description": "Reports, operational spreadsheets, charts and tenant usage reporting; no CRM or ERP connectors."},
+    {"id": "education", "name": "Education and learning", "status": "partial", "engines": ["document", "presentation", "spreadsheet"], "endpoints": ["/api/v1/education/lesson", "/api/v1/education/quiz", "/api/v1/smart-create", "/api/v1/create", "/api/v1/jobs"], "description": "Lesson scaffolds, source-grounded practice prompts and educational artifacts; adaptive tutoring and curriculum verification are not included."},
+    {"id": "business", "name": "Business and operations", "status": "available", "engines": ["spreadsheet", "document", "presentation", "design"], "endpoints": ["/api/v1/business/metrics", "/api/v1/workflow-create", "/api/v1/math/summarize", "/api/v1/jobs", "/api/v1/usage"], "description": "KPI change analysis from supplied data, reports, spreadsheets and charts; no CRM or ERP connectors."},
+    {"id": "translation", "name": "Translation and language intelligence", "status": "partial", "configured": False, "engines": [], "endpoints": ["/api/v1/translate", "/api/v1/translate/batch", "/api/v1/translate/document", "/api/v1/translate/detect", "/api/v1/translate/languages"], "description": "Local language identification plus provider-backed translation. Language coverage depends on configured provider and language pair."},
 )
 
 
-def capability_snapshot(loaded_engines: set[str], research_configured: bool = False) -> dict[str, Any]:
+def capability_snapshot(loaded_engines: set[str], research_configured: bool = False, translation_configured: bool = False) -> dict[str, Any]:
     items = []
     for item in CAPABILITIES:
         missing = sorted(set(item["engines"]) - loaded_engines)
@@ -32,10 +33,12 @@ def capability_snapshot(loaded_engines: set[str], research_configured: bool = Fa
         current = {**item, "status": status, "missing_engines": missing}
         if item["id"] == "research":
             current["configured"] = bool(research_configured)
+        if item["id"] == "translation":
+            current["configured"] = bool(translation_configured)
         items.append(current)
     return {
         "service": "AURORA Creation Engine",
-        "catalogue_version": "2",
+        "catalogue_version": "3",
         "capability_count": len(items),
         "implemented_or_partial": sum(item["status"] in {"available", "partial", "degraded"} for item in items),
         "planned": sum(item["status"] == "planned" for item in items),

@@ -24,5 +24,11 @@ export class AuroraClient {
   getJob(jobId: string): Promise<any>;
   cancelJob(jobId: string): Promise<any>;
   downloadJob(jobId: string): Promise<Artifact>;
+  translate(text: string, targetLanguage: string, sourceLanguage?: string): Promise<any>;
+  translateDocument(text: string, targetLanguage: string, sourceLanguage?: string, options?: Record<string, unknown>): Promise<Artifact>;
+  translateBatch(texts: string[], targetLanguage: string, sourceLanguage?: string): Promise<any>;
+  detectLanguage(text: string): Promise<any>;
+  translationLanguages(): Promise<any>;
+  synthesizeSpeech(text: string, voice?: string, rate?: string): Promise<Artifact>;
   research(query: string, maxResults?: number): Promise<any>;
 }

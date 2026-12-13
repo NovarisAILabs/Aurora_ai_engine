@@ -71,6 +71,28 @@ export class AuroraClient {
   downloadJob(jobId) {
     return this.request("/api/v1/jobs/" + encodeURIComponent(jobId) + "/download", { binary: true });
   }
+  translate(text, targetLanguage, sourceLanguage = "auto") {
+    return this.request("/api/v1/translate", { method: "POST", body: {
+      text, target_language: targetLanguage, source_language: sourceLanguage
+    }});
+  }
+  translateDocument(text, targetLanguage, sourceLanguage = "auto", options = {}) {
+    return this.request("/api/v1/translate/document", { method: "POST", body: {
+      text, target_language: targetLanguage, source_language: sourceLanguage, ...options
+    }, binary: true });
+  }
+  translateBatch(texts, targetLanguage, sourceLanguage = "auto") {
+    return this.request("/api/v1/translate/batch", { method: "POST", body: {
+      texts, target_language: targetLanguage, source_language: sourceLanguage
+    }});
+  }
+  detectLanguage(text) {
+    return this.request("/api/v1/translate/detect", { method: "POST", body: { text } });
+  }
+  translationLanguages() { return this.request("/api/v1/translate/languages"); }
+  synthesizeSpeech(text, voice = "en-US-AriaNeural", rate = "+0%") {
+    return this.request("/api/v1/audio/speech", { method: "POST", body: { text, voice, rate }, binary: true });
+  }
   research(query, maxResults = 10) {
     return this.request("/api/v1/research/search", { method: "POST", body: { query, max_results: maxResults } });
   }

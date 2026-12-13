@@ -28,12 +28,12 @@ def test_capability_catalogue_reports_partial_research_until_provider_is_configu
         {"spreadsheet", "presentation", "document", "design", "image", "video", "code"},
         research_configured=False,
     )
-    assert snapshot["capability_count"] == 15
+    assert snapshot["capability_count"] == 16
     items = {item["id"]: item for item in snapshot["capabilities"]}
     assert items["research"]["status"] == "partial"
     assert items["research"]["configured"] is False
     assert items["agents"]["status"] == "partial"
-    assert items["communication"]["status"] == "planned"
+    assert items["communication"]["status"] == "partial"
 
 
 def test_job_store_scopes_job_access_and_persists_completed_artifact(tmp_path):
