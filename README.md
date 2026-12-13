@@ -35,10 +35,10 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/health` | Service status + loaded engines |
+| GET | `/health` | Service status + loaded engines |\n| POST | `/api/v1/smart-create` | Turn a natural-language prompt into a generated artifact |
 | POST | `/api/v1/create` | Create a file and return it as a download |
 
-## Sample payloads
+## Studio behaviour\n\nNatural-language prompts in the studio use `/api/v1/smart-create` and the multi-provider planner. Pasting a JSON payload continues to use `/api/v1/create` for deterministic/manual builds. The Code / App engine packages validated source files into a ZIP; generated code is **not executed** by this service. Run projects only in a separately isolated environment after review.\n\n## Sample payloads
 
 ### 1. Spreadsheet (.xlsx)
 
@@ -177,7 +177,7 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 | --- | --- |
 | `HF_TOKEN` | Enables the Hugging Face FLUX image provider (recommended; free token) |
 | `AURORA_IMAGE_PROVIDERS` | Provider order, default `pollinations,huggingface` |
-| `AURORA_API_KEY` | If set, `/api/v1/create` requires an `X-API-Key` header |
+| `AURORA_API_KEY` | If set, both creation endpoints require an `X-API-Key` header |
 | `AURORA_RATE_LIMIT` | Requests per minute per IP (default 20, `0` disables) |
 | `AURORA_CORS_ORIGINS` | Comma separated allowed origins (default `*`) |
 | `AURORA_RETENTION_MINUTES` | Stale staged files are purged at startup (default 60) |
