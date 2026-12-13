@@ -65,3 +65,34 @@ def test_language_catalogue_merges_provider_coverage(monkeypatch):
     assert {item["code"] for item in result["languages"]} == {"en", "fr", "yo"}
     yoruba = next(item for item in result["languages"] if item["code"] == "yo")
     assert yoruba["providers"] == ["libretranslate"]
+
+
+def test_auto_detection_fallback_allows_provider_to_detect_short_text(monkeypatch):
+    monkeypatch.setenv("GOOGLE_TRANSLATE_API_KEY", "test-key")
+    monkeypatch.delenv("DEEPL_API_KEY", raising=False)
+    monkeypatch.delenv("LIBRETRANSLATE_URL", raising=False)
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
+    monkeypatch.setattr(engine, "_translate_google", lambda text, source, target: {
+        "text": "Hola", "detected_source_language": "en"
+    })
+    result = engine.translate_text("Hi", "es", "auto")
+    assert result["translated_text"] == "Hola"
+    assert result["source_language_detection"]["method"] == "provider-fallback"
+
+
+def test_azure_translator_adapter_uses_target_and_region(monkeypatch):
+    monkeypatch.setenv("AZURE_TRANSLATOR_KEY", "azure-key")
+    monkeypatch.setenv("AZURE_TRANSLATOR_REGION", "westeurope")
+    captured = {}
+    class Response:
+        def raise_for_status(self): pass
+        def json(self):
+            return [{"detectedLanguage": {"language": "en"}, "translations": [{"text": "Bawo"}]}]
+    def fake_post(url, **kwargs):
+        captured.update(kwargs)
+        return Response()
+    monkeypatch.setattr(engine.requests, "post", fake_post)
+    result = engine._translate_azure("Hello", "auto", "yo")
+    assert result["text"] == "Bawo"
+    assert captured["params"]["to"] == "yo"
+    assert captured["headers"]["Ocp-Apim-Subscription-Region"] == "westeurope"
