@@ -40,6 +40,8 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from core.ai_planner import plan_blueprint
+from core.capabilities import capability_snapshot
+from core.math_api import MathFormulaRequest, MathSummaryRequest, evaluate_expression, summarize_values
 from core.media_intelligence import inspect_media, resolve_media_ref, store_media
 from core.observability import RUNTIME_METRICS
 from core.runtime import (
@@ -305,6 +307,30 @@ def home() -> HTMLResponse:
     if html_file.exists():
         return HTMLResponse(html_file.read_text(encoding="utf-8"))
     return HTMLResponse("<h1>AURORA Creation Engine</h1><p>Visit <a href='/docs'>/docs</a></p>")
+
+
+@app.get("/api/v1/capabilities")
+def capabilities(_: None = Depends(guard)) -> dict:
+    """List the platform's 15 capability families with honest live status."""
+    return capability_snapshot(set(ENGINES))
+
+
+@app.post("/api/v1/math/summarize")
+def math_summarize(payload: MathSummaryRequest, _: None = Depends(guard)) -> dict:
+    """Return deterministic descriptive statistics for a bounded numeric series."""
+    try:
+        return summarize_values(payload.values)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/math/evaluate")
+def math_evaluate(payload: MathFormulaRequest, _: None = Depends(guard)) -> dict:
+    """Safely evaluate a numeric arithmetic expression without executing code."""
+    try:
+        return {"expression": payload.expression, "value": evaluate_expression(payload.expression)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/ops/metrics")
