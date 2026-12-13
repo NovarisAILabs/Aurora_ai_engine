@@ -280,3 +280,31 @@ Example:
 ```
 
 Each task may set `allow_paid_inference` to `true` only when that specific request is approved; the server must also have paid inference enabled. It defaults to `false`. Code/App outputs remain ZIP source packages and are never executed by the workflow. The six-task limit and sequential execution keep memory and CPU use bounded on small hosting plans.
+
+
+### Advanced media composition
+
+- **Documents:** each section accepts an `images` array (up to the shared eight-image artifact limit); every image can include its own caption, style, seed, and negative prompt. The original single `image` / `image_prompt` fields remain supported.
+- **Presentations:** each slide accepts up to four `images`, arranged in a bounded visual grid with optional per-image captions. Existing single-image slides remain compatible.
+- **Videos:** local scene rendering accepts optional `overlay_text`, `caption`, or `title` per scene, a bounded per-scene `duration` (2–30 seconds), and a global `transition` value of `fade` or `none`. Captions are rendered locally with Pillow; scene fades work in the CPU fallback and do not require a paid provider.
+- All generated intermediate media is staged in temporary files and cleaned up after the artifact is rendered. Hosted GPU inference remains opt-in and is never silently enabled by these features.
+
+Example video scene:
+
+```json
+{
+  "engine_type": "video",
+  "title": "A short explainer",
+  "data": {
+    "transition": "fade",
+    "scenes": [
+      {
+        "prompt": "A clean illustration of the water cycle",
+        "narration": "Water moves through evaporation, condensation, and precipitation.",
+        "overlay_text": "The Water Cycle",
+        "duration": 6
+      }
+    ]
+  }
+}
+```
