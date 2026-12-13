@@ -396,6 +396,10 @@ def media_image_to_video(
             image.thumbnail((1280, 720))
             canvas = Image.new("RGB", (1280, 720), (8, 12, 22))
             canvas.paste(image, ((1280 - image.width) // 2, (720 - image.height) // 2))
+            from PIL import ImageDraw
+            draw = ImageDraw.Draw(canvas)
+            draw.rectangle((0, 650, 1280, 720), fill=(8, 12, 22))
+            draw.text((36, 675), prompt[:150], fill=(255, 255, 255))
             still = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
             still_path = Path(still.name)
             still.close()
