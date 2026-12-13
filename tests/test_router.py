@@ -1,0 +1,41 @@
+from core.blueprint_validator import blueprint_issue
+from core.router import route_creation
+
+
+def test_router_builds_valid_fallback_for_every_supported_engine():
+    prompts = {
+        "spreadsheet": "Create a monthly user spreadsheet for Aurora",
+        "presentation": "Create an Aurora project launch presentation",
+        "document": "Create a professional PDF document about Aurora",
+        "design": "Create a monthly user chart of Aurora users",
+        "video": "Create a 10 second welcome video for Aurora",
+        "code": "Build a responsive portfolio for Aurora",
+    }
+    for engine_type, prompt in prompts.items():
+        blueprint = route_creation(engine_type, prompt)
+        assert blueprint is not None
+        assert blueprint["engine_type"] == engine_type
+        assert blueprint["planning_provider"] == "local-router"
+        assert blueprint["planning_fallback"] is True
+        assert blueprint_issue(engine_type, blueprint["data"]) is None
+
+
+def test_chart_fallback_discloses_illustrative_data():
+    blueprint = route_creation("design", "Create a monthly user chart")
+    assert "Illustrative" in blueprint["data_notice"]
+    assert len(blueprint["data"]["rows"]) >= 3
+
+
+def test_code_fallback_is_a_responsive_web_starter():
+    blueprint = route_creation("code", "Build a responsive portfolio for Aurora")
+    source = blueprint["data"]["files"][0]["content"]
+    assert "viewport" in source
+    assert "@media" not in source or "grid-template-columns" in source
+
+
+def test_image_is_not_fabricated_by_the_local_planner():
+    assert route_creation("image", "Create a beautiful command center") is None
+
+
+def test_unknown_engine_returns_none():
+    assert route_creation("unknown", "Do something") is None
