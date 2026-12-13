@@ -1,4 +1,4 @@
-""""API-level tests. Skipped automatically if FastAPI/httpx are not installed."""
+"""API-level tests. Skipped automatically if FastAPI/httpx are not installed."""
 
 import pytest
 
@@ -61,7 +61,7 @@ def test_spreadsheet_roundtrip_returns_valid_xlsx():
         },
     )
     assert res.status_code == 200, res.text
-    assert res.content[:4] == b"PK\\x03\\x04"
+    assert res.content[:4] == b"PK\x03\x04"
     assert res.headers["x-aurora-engine"] == "spreadsheet"
 
 
@@ -71,7 +71,7 @@ def test_image_roundtrip_is_png_and_reports_provider(monkeypatch):
         monkeypatch.setitem(engine._providers, name, lambda *a, **k: None)
     res = client.post("/api/v1/create", json={"engine_type": "image", "title": "amoeba", "data": {"prompt": "amoeba"}})
     assert res.status_code == 200, res.text
-    assert res.content[:4] == b"\\x89PNG"
+    assert res.content[:4] == b"\x89PNG"
     assert res.headers["x-aurora-provider"] == "local-fallback"
 
 
@@ -104,7 +104,7 @@ def test_code_app_roundtrip_returns_project_zip():
         ]},
     })
     assert res.status_code == 200, res.text
-    assert res.content[:4] == b"PK\\x03\\x04"
+    assert res.content[:4] == b"PK\x03\x04"
     assert res.headers["content-type"].startswith("application/zip")
 
 
@@ -118,7 +118,7 @@ def test_smart_create_uses_ai_planner(monkeypatch):
         "prompt": "Create a welcome banner",
     })
     assert res.status_code == 200, res.text
-    assert res.content[:4] == b"\\x89PNG"
+    assert res.content[:4] == b"\x89PNG"
 
 
 
