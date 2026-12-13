@@ -36,6 +36,7 @@ class CreationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     data: Dict[str, Any] = Field(default_factory=dict)
     theme: Optional[Dict[str, Any]] = None
+    allow_paid_inference: bool = False
 
     @model_validator(mode="after")
     def enforce_payload_limit(self):
