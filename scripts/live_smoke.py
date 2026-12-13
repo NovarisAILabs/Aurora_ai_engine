@@ -366,7 +366,9 @@ def main() -> int:
         return 2
 
     failures = 0
-    for case in CASES:
+    # Run the CPU-heavy local video renderer last so it cannot disrupt the
+    # remaining API checks if a constrained free instance restarts under load.
+    for case in (item for item in CASES if item[0] != "video"):
         try:
             status, size, label = run_case(args.base_url, args.timeout, case)
             print(f"[{status}] {label} — {size:,} bytes")
@@ -388,6 +390,14 @@ def main() -> int:
         except Exception as exc:
             failures += 1
             print(f"[FAIL] {smart_case.__name__}: {exc}", file=sys.stderr)
+
+    video_case = next(item for item in CASES if item[0] == "video")
+    try:
+        status, size, label = run_case(args.base_url, args.timeout, video_case)
+        print(f"[{status}] {label} — {size:,} bytes")
+    except Exception as exc:
+        failures += 1
+        print(f"[FAIL] video: {exc}", file=sys.stderr)
 
     total = len(CASES) + 3
     passed = total - failures
