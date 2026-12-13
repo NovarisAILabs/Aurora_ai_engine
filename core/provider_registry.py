@@ -28,6 +28,7 @@ def provider_snapshot() -> dict[str, Any]:
         {"id": "deepl", "category": "translation", "configured": _enabled("DEEPL_API_KEY"), "engines": ["translation"]},
         {"id": "google_translate", "category": "translation", "configured": _enabled("GOOGLE_TRANSLATE_API_KEY"), "engines": ["translation"]},
         {"id": "libretranslate", "category": "translation", "configured": _enabled("LIBRETRANSLATE_URL"), "engines": ["translation"]},
+        {"id": "azure_translator", "category": "translation", "configured": _enabled("AZURE_TRANSLATOR_KEY"), "engines": ["translation"]},
     ]
     return {
         "providers": items,
