@@ -290,6 +290,33 @@ def home() -> HTMLResponse:
     return HTMLResponse("<h1>AURORA Creation Engine</h1><p>Visit <a href='/docs'>/docs</a></p>")
 
 
+@app.get("/readyz")
+def readiness() -> JSONResponse:
+    """Deployment readiness gate for all required creation engines.
+
+    Liveness remains available through /health even when an optional engine is
+    missing; /readyz is strict so deploy checks can distinguish a running
+    process from a fully loaded creation service.
+    """
+    required = set(ENGINE_SPECS)
+    available = sorted(required.intersection(ENGINES))
+    missing = sorted(required.difference(ENGINES))
+    ready = not missing
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={
+            "status": "ready" if ready else "degraded",
+            "service": "AURORA Creation Engine",
+            "version": VERSION,
+            "required_engines": sorted(required),
+            "available_engines": available,
+            "missing_engines": missing,
+            "workflow_create": ready,
+            "paid_inference_default": False,
+        },
+    )
+
+
 @app.get("/health")
 def health() -> dict:
     return {
