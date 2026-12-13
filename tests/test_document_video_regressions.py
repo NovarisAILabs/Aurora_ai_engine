@@ -58,6 +58,8 @@ def test_video_renderer_uses_writable_temp_audio_path(monkeypatch, tmp_path):
     monkeypatch.setattr(VideoEngine, "_narrate", lambda *args, **kwargs: None)
     monkeypatch.setattr(video_module.ImageEngine, "build", fake_image_build)
     monkeypatch.setattr(video_module, "ImageClip", lambda *args, **kwargs: FakeClip())
+    monkeypatch.setattr(video_module, "fadein", lambda clip, duration: clip)
+    monkeypatch.setattr(video_module, "fadeout", lambda clip, duration: clip)
     monkeypatch.setattr(video_module, "concatenate_videoclips", lambda *args, **kwargs: final_video)
 
     output = VideoEngine().build(
