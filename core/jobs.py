@@ -6,6 +6,7 @@ Ownership is represented by a SHA-256 digest of the authenticated tenant identit
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import json
 import sqlite3
 import time
@@ -34,8 +35,20 @@ class JobStore:
         connection.execute("PRAGMA busy_timeout=10000")
         return connection
 
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _initialize(self) -> None:
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS creation_jobs (
@@ -64,7 +77,7 @@ class JobStore:
 
     def purge_expired(self) -> int:
         now = time.time()
-        with self._connect() as db:
+        with self._connection() as db:
             rows = db.execute(
                 "SELECT result_path FROM creation_jobs WHERE expires_at < ?", (now,)
             ).fetchall()
@@ -78,7 +91,7 @@ class JobStore:
         owner = self._owner_digest(owner_id)
         now = time.time()
         job_id = uuid.uuid4().hex
-        with self._connect() as db:
+        with self._connection() as db:
             active = db.execute(
                 "SELECT COUNT(*) AS n FROM creation_jobs WHERE owner_digest=? AND state IN ('queued','running')",
                 (owner,),
@@ -96,7 +109,7 @@ class JobStore:
 
     def claim(self, job_id: str) -> dict[str, Any] | None:
         now = time.time()
-        with self._connect() as db:
+        with self._connection() as db:
             cursor = db.execute(
                 "UPDATE creation_jobs SET state='running', updated_at=? WHERE job_id=? AND state='queued'",
                 (now, job_id),
@@ -111,7 +124,7 @@ class JobStore:
         resolved = Path(result_path).resolve()
         if not resolved.is_relative_to(self.output_dir) or not resolved.is_file():
             raise ValueError("Job artifact path is outside the managed output directory.")
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute(
                 """UPDATE creation_jobs SET state='completed', updated_at=?, result_path=?, filename=?,
                    media_type=?, size_bytes=?, provider=?, artifact_status=?, duration_ms=?, error=NULL
@@ -121,7 +134,7 @@ class JobStore:
             )
 
     def fail(self, job_id: str, error: str) -> None:
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute(
                 "UPDATE creation_jobs SET state='failed', updated_at=?, error=? WHERE job_id=? AND state='running'",
                 (time.time(), str(error)[:500], job_id),
@@ -130,7 +143,7 @@ class JobStore:
     def fail_interrupted(self) -> int:
         """Mark jobs interrupted by a prior process shutdown; never pretend they resumed."""
         now = time.time()
-        with self._connect() as db:
+        with self._connection() as db:
             cursor = db.execute(
                 """UPDATE creation_jobs SET state='failed', updated_at=?,
                    error='The server restarted before this job completed.'
@@ -140,14 +153,15 @@ class JobStore:
         return cursor.rowcount
 
     def queued_ids(self) -> list[str]:
-        with self._connect() as db:
+        with self._connection() as db:
             return [row["job_id"] for row in db.execute(
                 "SELECT job_id FROM creation_jobs WHERE state='queued' ORDER BY created_at"
             ).fetchall()]
 
     def get(self, owner_id: str, job_id: str) -> dict[str, Any] | None:
+        self.purge_expired()
         owner = self._owner_digest(owner_id)
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute(
                 "SELECT * FROM creation_jobs WHERE job_id=? AND owner_digest=?",
                 (job_id, owner),
@@ -165,7 +179,7 @@ class JobStore:
 
     def usage(self, owner_id: str) -> dict[str, Any]:
         owner = self._owner_digest(owner_id)
-        with self._connect() as db:
+        with self._connection() as db:
             rows = db.execute(
                 """SELECT state, COUNT(*) AS jobs, COALESCE(SUM(size_bytes),0) AS bytes
                    FROM creation_jobs WHERE owner_digest=? GROUP BY state""",
