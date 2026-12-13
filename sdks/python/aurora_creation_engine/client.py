@@ -113,6 +113,11 @@ class AuroraClient:
         payload = {"text": text, "target_language": target_language, "source_language": source_language, **options}
         return self._artifact(self._request("POST", "/api/v1/translate/document", json=payload))
 
+    def translate_file(self, file_path: str, target_language: str, source_language: str = "auto", output_format: str = "docx", include_original: bool = False) -> Artifact:
+        with open(file_path, "rb") as handle:
+            response = self._request("POST", "/api/v1/translate/file", files={"file": (file_path.rsplit("/", 1)[-1], handle)}, data={"target_language": target_language, "source_language": source_language, "output_format": output_format, "include_original": str(include_original).lower()})
+        return self._artifact(response)
+
     def translate_batch(self, texts: list[str], target_language: str, source_language: str = "auto") -> dict[str, Any]:
         return self._request("POST", "/api/v1/translate/batch", json={
             "texts": texts, "target_language": target_language, "source_language": source_language,
