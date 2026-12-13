@@ -137,7 +137,13 @@ def generate_media(model_id: str, payload: dict, media_kind: str, timeout_second
     if not token:
         return None
     model_id = str(model_id or "").strip().strip("/")
-    if not _MODEL_RE.fullmatch(model_id) or len(model_id) > 200:
+    model_parts = model_id.split("/")
+    if (
+        not _MODEL_RE.fullmatch(model_id)
+        or len(model_id) > 200
+        or any(part in {".", ".."} for part in model_parts)
+        or any(part.startswith(".") or part.endswith(".") for part in model_parts)
+    ):
         raise FalInferenceError("A valid fal model ID must be configured.")
     if media_kind not in {"image", "video"}:
         raise FalInferenceError("Unsupported inference media type.")
