@@ -266,12 +266,34 @@ def list_languages() -> dict[str, Any]:
 
 
 def translate_batch(texts: list[str], target_language: str, source_language: str = "auto") -> dict[str, Any]:
+    """Translate a bounded batch independently, preserving input order and partial success."""
     if not texts or len(texts) > 50:
         raise ValueError("Batch translation requires between 1 and 50 text items.")
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(texts))) as pool:
         futures = [pool.submit(translate_text, text, target_language, source_language) for text in texts]
-        results = [{"index": index, **future.result()} for index, future in enumerate(futures)]
-    return {"count": len(results), "results": results}
+        results: list[dict[str, Any]] = []
+        for index, future in enumerate(futures):
+            try:
+                results.append({"index": index, "status": "completed", **future.result()})
+            except (ValueError, TranslationUnavailable, TranslationProviderError) as exc:
+                results.append({
+                    "index": index,
+                    "status": "failed",
+                    "error": str(exc)[:240] or "Translation failed for this item.",
+                })
+            except Exception:
+                results.append({
+                    "index": index,
+                    "status": "failed",
+                    "error": "Translation failed unexpectedly for this item.",
+                })
+    succeeded = sum(item["status"] == "completed" for item in results)
+    return {
+        "count": len(results),
+        "succeeded": succeeded,
+        "failed": len(results) - succeeded,
+        "results": results,
+    }
 
 
 
