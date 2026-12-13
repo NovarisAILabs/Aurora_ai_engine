@@ -40,21 +40,44 @@ class VideoEngine:
         self._wan_lock = threading.Lock()
 
     def build(self, title: str, data: dict, theme: dict | None = None) -> Path:
-        selected_provider = os.getenv("AURORA_VIDEO_PROVIDER", "local").strip().lower()
-        if selected_provider == "wan_diffusers":
-            wan_path = self._build_wan_diffusers_video(title, data)
-            self.last_provider = "wan2.1-diffusers"
-            return wan_path
-        if selected_provider == "fal":
-            remote_path = self._build_fal_video(title, data)
-            if remote_path is not None:
-                self.last_provider = "fal"
-                return remote_path
-        if selected_provider == "pollinations":
-            remote_path = self._build_pollinations_video(title, data)
-            if remote_path is not None:
-                self.last_provider = "pollinations"
-                return remote_path
+        # Keep the legacy single-provider setting working; otherwise use the
+        # configurable multi-provider chain and always retain the local renderer.
+        selected = os.getenv("AURORA_VIDEO_PROVIDER", "").strip().lower()
+        if selected:
+            providers = [selected, "local"]
+        else:
+            configured = os.getenv(
+                "AURORA_VIDEO_PROVIDERS",
+                "fal,huggingface_providers,pollinations,local",
+            )
+            allowed = {"fal", "huggingface_providers", "pollinations", "wan_diffusers", "local"}
+            providers = [item.strip().lower() for item in configured.split(",") if item.strip().lower() in allowed]
+            if "local" not in providers:
+                providers.append("local")
+
+        for provider in providers:
+            try:
+                if provider == "fal":
+                    remote_path = self._build_fal_video(title, data)
+                elif provider == "huggingface_providers":
+                    remote_path = self._build_hf_video(title, data)
+                elif provider == "pollinations":
+                    remote_path = self._build_pollinations_video(title, data)
+                elif provider == "wan_diffusers":
+                    remote_path = self._build_wan_diffusers_video(title, data)
+                elif provider == "local":
+                    remote_path = None
+                else:
+                    remote_path = None
+                if remote_path is not None:
+                    self.last_provider = {
+                        "huggingface_providers": "huggingface-inference-providers",
+                        "wan_diffusers": "wan2.1-diffusers",
+                    }.get(provider, provider)
+                    return remote_path
+            except Exception as exc:  # provider outages must not disable the local renderer
+                log.warning("Video provider %s failed (%s); trying the next provider.", provider, type(exc).__name__)
+
         self.last_provider = "local-slideshow"
         scenes = data.get("scenes") or [{"prompt": title, "narration": title}]
         if not isinstance(scenes, list):
@@ -79,7 +102,8 @@ class VideoEngine:
 
                 img_path = self.image_engine.build(
                     f"{title}_{idx}",
-                    {"prompt": prompt, "seed": 100 + idx},
+                    {"prompt": prompt, "seed": 100 + idx,
+                     "allow_paid_inference": bool(data.get("allow_paid_inference", False))},
                     {"width": 1280, "height": 720},
                 )
                 temp_assets.append(img_path)
@@ -89,7 +113,6 @@ class VideoEngine:
                     audio_clips.append(audio_clip)
                     duration = max(audio_clip.duration + 0.4, 2.5)
                 else:
-                    # ~2.5 spoken words per second, never shorter than 2.5s
                     duration = max(len(narration.split()) / 2.5, 2.5)
 
                 img_clip = ImageClip(str(img_path)).set_duration(duration)
@@ -237,12 +260,56 @@ class VideoEngine:
                 output_path.unlink(missing_ok=True)
             return None
 
+    def _build_hf_video(self, title: str, data: dict) -> Path | None:
+        """Generate MP4 through Hugging Face's unified, auto-routed provider API."""
+        token = os.getenv("HF_TOKEN")
+        if not token:
+            return None
+        if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"} or not data.get("allow_paid_inference"):
+            log.info("Hugging Face video inference skipped without explicit paid-inference approval.")
+            return None
+        scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+        prompt = str(data.get("prompt") or " ".join(
+            str(scene.get("prompt") or scene.get("text") or "")
+            for scene in scenes if isinstance(scene, dict)
+        ) or title).strip()[:2000]
+        try:
+            from huggingface_hub import InferenceClient
+            client = InferenceClient(
+                provider=os.getenv("AURORA_HF_VIDEO_PROVIDER", "auto"),
+                api_key=token,
+                timeout=int(os.getenv("AURORA_HF_VIDEO_TIMEOUT", "600")),
+            )
+            video = client.text_to_video(
+                prompt,
+                model=os.getenv("AURORA_HF_VIDEO_MODEL", "Wan-AI/Wan2.2-TI2V-5B"),
+            )
+            if not isinstance(video, (bytes, bytearray)) or len(video) > 100_000_000:
+                raise ValidationError("Hugging Face returned an invalid or oversized video.")
+            handle = tempfile.NamedTemporaryFile(delete=False, suffix=self.extension)
+            output_path = Path(handle.name)
+            with handle:
+                handle.write(video)
+            with output_path.open("rb") as video_file:
+                video_file.seek(4)
+                if output_path.stat().st_size < 5000 or video_file.read(4) != b"ftyp":
+                    raise ValidationError("Hugging Face returned an invalid MP4.")
+            return output_path
+        except Exception as exc:  # noqa: BLE001 - try next provider
+            log.warning("Hugging Face video inference failed (%s)", type(exc).__name__)
+            if "output_path" in locals():
+                output_path.unlink(missing_ok=True)
+            return None
+
     def _build_pollinations_video(self, title: str, data: dict) -> Path | None:
 
         """Optional hosted video provider. Requires a Pollinations key and may be billable."""
         token = os.getenv("POLLINATIONS_API_KEY")
         if not token:
             log.warning("Pollinations video selected but POLLINATIONS_API_KEY is not configured; using local slideshow.")
+            return None
+        if os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() not in {"1", "true", "yes"} or not data.get("allow_paid_inference"):
+            log.info("Pollinations video skipped without explicit paid-inference approval.")
             return None
         scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
         prompt = str(data.get("prompt") or " ".join(
