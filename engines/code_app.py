@@ -128,7 +128,7 @@ class CodeAppEngine:
                 bad = archive.testzip()
                 if bad:
                     raise ValidationError(f"Project archive failed integrity validation: {bad}")
-                if len(archive.namelist()) != len(normalized):
+                if len(archive.namelist()) != len(normalized) + len(binary_files):
                     raise ValidationError("Project archive contains unexpected duplicate entries.")
             return path
         except Exception:
