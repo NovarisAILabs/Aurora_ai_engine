@@ -193,7 +193,8 @@ Banner variant — set `"kind": "banner"` and add `"message": "Welcome to Aurora
 
 | Variable | Purpose |
 | --- | --- |
-| `HF_TOKEN` | Enables the Hugging Face image inference provider; check current provider billing before use |
+| `HF_TOKEN2` | Preferred dedicated Hugging Face Inference Providers token for routed image/video generation; fine-grained token with `Make calls to Inference Providers` permission |
+| `HF_TOKEN` | Backwards-compatible fallback for routed image/video generation and existing Hub access; legacy Hub inference continues to use this variable |
 | `FAL_API_KEY` or `FAL_KEY` | Authenticates optional fal hosted GPU inference; usage is metered and may be billable |
 | `AURORA_ALLOW_PAID_INFERENCE` | Must be `true` to enable any metered hosted inference; defaults to `false` |
 | `allow_paid_inference` | Explicit per-request boolean on `/api/v1/create` and `/api/v1/smart-create`; defaults to `false` and must be true alongside the server setting |
