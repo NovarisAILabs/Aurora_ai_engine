@@ -131,13 +131,13 @@ class DocumentEngine:
 
         pdf.set_text_color(r, g, b)
         pdf.set_font("helvetica", style="B", size=18)
-        pdf.multi_cell(0, 10, title)
+        self._pdf_multi_cell(pdf, 10, title)
         pdf.set_text_color(0, 0, 0)
 
         subtitle = str(data.get("subtitle", "")).strip()
         if subtitle:
             pdf.set_font("helvetica", style="I", size=11)
-            pdf.multi_cell(0, 8, subtitle)
+            self._pdf_multi_cell(pdf, 8, subtitle)
         pdf.ln(4)
 
         for section in sections:
@@ -145,7 +145,7 @@ class DocumentEngine:
                 raise ValidationError("Every section requires a heading")
             pdf.set_text_color(r, g, b)
             pdf.set_font("helvetica", style="B", size=13)
-            pdf.multi_cell(0, 8, str(section["heading"]))
+            self._pdf_multi_cell(pdf, 8, str(section["heading"]))
             pdf.set_text_color(0, 0, 0)
             visual_spec = image_spec_for(section)
             if visual_spec:
@@ -155,15 +155,15 @@ class DocumentEngine:
                     caption = image_caption(visual_spec)
                     if caption:
                         pdf.set_font("helvetica", style="I", size=9)
-                        pdf.multi_cell(0, 5, caption)
+                        self._pdf_multi_cell(pdf, 5, caption)
                 finally:
                     visual_path.unlink(missing_ok=True)
             pdf.set_font("helvetica", size=11)
             for paragraph in section.get("paragraphs", []):
-                pdf.multi_cell(0, 6, str(paragraph))
+                self._pdf_multi_cell(pdf, 6, str(paragraph))
                 pdf.ln(1)
             for bullet in section.get("bullets", []):
-                pdf.multi_cell(0, 6, f"- {bullet}")
+                self._pdf_multi_cell(pdf, 6, f"- {bullet}")
             pdf.ln(3)
 
         table_spec = data.get("table")
@@ -172,10 +172,10 @@ class DocumentEngine:
 
         if summary["count"] > 0:
             pdf.set_font("helvetica", style="B", size=13)
-            pdf.multi_cell(0, 8, "Statistical Summary")
+            self._pdf_multi_cell(pdf, 8, "Statistical Summary")
             pdf.set_font("helvetica", size=11)
-            pdf.multi_cell(
-                0, 6,
+            self._pdf_multi_cell(
+                pdf, 6,
                 f"Across {summary['count']} numeric entries the total is {summary['sum']} "
                 f"with an average of {summary['mean']} (min {summary['min']}, max {summary['max']}, "
                 f"standard deviation {summary['std_dev']}).",
@@ -186,6 +186,18 @@ class DocumentEngine:
         Validator.verify_file(path, self.extension)
         return path
 
+    @staticmethod
+    def _pdf_multi_cell(pdf: FPDF, height: float, text: Any) -> None:
+        """Write a full-width text block from the left margin.
+
+        FPDF2 advances the cursor to the right edge after multi_cell by default.
+        Resetting x before every block prevents a following width=0 cell from
+        having zero available width.
+        """
+        pdf.set_x(pdf.l_margin)
+        usable_width = pdf.w - pdf.l_margin - pdf.r_margin
+        pdf.multi_cell(usable_width, height, str(text))
+
     def _add_pdf_table(self, pdf: FPDF, spec: Dict[str, Any], r: int, g: int, b: int) -> None:
         columns: List[str] = [str(c) for c in spec.get("columns", [])]
         rows: List[Dict[str, Any]] = spec.get("rows", [])
@@ -194,7 +206,7 @@ class DocumentEngine:
             columns = sorted({key for row in rows for key in row.keys()})
 
         pdf.set_font("helvetica", style="B", size=12)
-        pdf.multi_cell(0, 8, str(spec.get("title", "Data Table")))
+        self._pdf_multi_cell(pdf, 8, str(spec.get("title", "Data Table")))
 
         usable = pdf.w - pdf.l_margin - pdf.r_margin
         col_w = usable / max(len(columns), 1)
