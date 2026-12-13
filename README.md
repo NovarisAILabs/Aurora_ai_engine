@@ -38,7 +38,8 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | --- | --- | --- |
 | GET | `/health` | Service status + loaded engines |
 | POST | `/api/v1/smart-create` | Turn a natural-language prompt into a generated artifact |
-| POST | `/api/v1/create` | Create a single file and return it as a download |\n| POST | `/api/v1/workflow-create` | Build up to six artifacts sequentially and download one ZIP bundle |
+| POST | `/api/v1/create` | Create a single file and return it as a download |
+| POST | `/api/v1/workflow-create` | Build up to six artifacts sequentially and download one ZIP bundle |
 
 ## Studio behaviour
 
