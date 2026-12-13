@@ -48,9 +48,9 @@ def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_
     calls = {}
 
     class FakeClient:
-        def __init__(self, space, token, verbose):
+        def __init__(self, space, hf_token, verbose):
             calls["space"] = space
-            calls["token"] = token
+            calls["token"] = hf_token
 
         def predict(self, *args, api_name):
             calls["args"] = args
@@ -66,6 +66,31 @@ def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_
     assert calls["space"] == "Lightricks/LTX-2-3"
     assert calls["api_name"] == "/generate_video"
     assert calls["args"] == (None, "moving city", 2.0, True, 42, True, 1024, 1536)
+
+
+def test_hf_zerogpu_supports_legacy_hf_token_client(monkeypatch, tmp_path):
+    monkeypatch.setenv("AURORA_HF_ZEROGPU_ENABLED", "true")
+    monkeypatch.setenv("HF_TOKEN2", "preferred-token")
+    video_path = tmp_path / "generated.mp4"
+    video_path.write_bytes(b"\x00\x00\x00\x18ftyp" + b"x" * 6000)
+    calls = {}
+
+    class LegacyClient:
+        def __init__(self, space, hf_token, verbose):
+            calls["space"] = space
+            calls["token"] = hf_token
+
+        def predict(self, *args, api_name):
+            return str(video_path)
+
+    monkeypatch.setitem(sys.modules, "gradio_client", SimpleNamespace(Client=LegacyClient))
+    engine = bare_engine()
+    engine._verify_generative_mp4 = lambda path: None
+    result = engine._build_hf_zerogpu_video("Test", {"prompt": "moving city"})
+    assert result is not None
+    assert result.read_bytes() == video_path.read_bytes()
+    assert calls["token"] == "preferred-token"
+    result.unlink(missing_ok=True)
 
 
 @pytest.mark.parametrize("same_frames", [True, False])

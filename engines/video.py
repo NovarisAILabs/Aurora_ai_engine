@@ -382,7 +382,10 @@ class VideoEngine:
         output_path: Path | None = None
         try:
             from gradio_client import Client
-            client = Client(space, token=token, verbose=False)
+
+            # gradio_client 1.x uses hf_token for Space authentication.
+            # The `token` keyword is not accepted by the installed client.
+            client = Client(space, hf_token=token, verbose=False)
             # Current Space app.py order: input_image, prompt, duration,
             # enhance_prompt, seed, randomize_seed, height, width.
             result = client.predict(
