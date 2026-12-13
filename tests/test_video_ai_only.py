@@ -36,7 +36,7 @@ def test_ai_only_rejects_disabled_provider(monkeypatch):
     monkeypatch.delenv("HF_TOKEN", raising=False)
     engine = bare_engine()
     with pytest.raises(ValidationError, match="disabled"):
-        engine._build_hf_zerogpu_video("Test", {"prompt": "moving city"})
+        engine._build_hf_zerogpu_video("Test", {"prompt": "moving city", "require_ai_video": True})
 
 
 def test_hf_zerogpu_prefers_hf_token2_and_uses_verified_schema(monkeypatch, tmp_path):
