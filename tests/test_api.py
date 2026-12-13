@@ -454,3 +454,39 @@ def test_agent_route_does_not_execute_arbitrary_actions():
         "goal": "Prepare a report", "actions": ["execute_shell"]
     })
     assert response.status_code == 422
+
+
+def test_translation_document_creates_real_docx(monkeypatch):
+    monkeypatch.setattr(main, "translate_text", lambda text, target, source: {
+        "translated_text": "Bonjour tout le monde.",
+        "source_language": "en", "target_language": target, "provider": "google",
+    })
+    response = client.post("/api/v1/translate/document", json={
+        "text": "Hello everyone.", "target_language": "fr", "document_format": "docx"
+    })
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    assert len(response.content) > 1000
+
+
+def test_translation_batch_preserves_order(monkeypatch):
+    monkeypatch.setattr(main, "translate_batch", lambda texts, target, source: {
+        "count": len(texts), "results": [
+            {"index": i, "translated_text": f"translated-{i}"} for i, _ in enumerate(texts)
+        ]
+    })
+    response = client.post("/api/v1/translate/batch", json={
+        "texts": ["First sentence", "Second sentence"], "target_language": "es"
+    })
+    assert response.status_code == 200
+    assert [item["index"] for item in response.json()["results"]] == [0, 1]
+
+
+def test_audio_speech_route_returns_mp3(monkeypatch, tmp_path):
+    audio_path = tmp_path / "sample.mp3"
+    audio_path.write_bytes(b"ID3" + b"x" * 500)
+    monkeypatch.setattr(main, "synthesize_speech", lambda *args: audio_path)
+    response = client.post("/api/v1/audio/speech", json={"text": "Hello from AURORA"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/mpeg"
+    assert response.content.startswith(b"ID3")
