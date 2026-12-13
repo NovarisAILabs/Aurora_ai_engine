@@ -108,7 +108,7 @@ class ImageEngine:
             return 1024
 
     def _provider_order(self) -> List[str]:
-        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "pollinations_v2,huggingface,diffusers,pollinations")
+        configured = os.getenv("AURORA_IMAGE_PROVIDERS", "diffusers,pollinations")
         order = [p.strip().lower() for p in configured.split(",") if p.strip().lower() in self._providers]
         return order or ["pollinations", "huggingface"]
 
