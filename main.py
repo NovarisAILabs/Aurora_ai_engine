@@ -49,6 +49,7 @@ from core.capabilities import capability_snapshot
 from core.mcp_server import TOOLS as MCP_TOOLS, handle_message as handle_mcp_message
 from core.jobs import JobStore
 from core.agent_approvals import AgentApprovalStore
+from core.webhook_delivery import WebhookDispatcher
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
@@ -87,7 +88,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -123,6 +124,7 @@ AGENT_APPROVALS = AgentApprovalStore(
     retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
 )
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, min(8, env_int("AURORA_JOB_WORKERS", 2))))
+WEBHOOK_DISPATCHER = WebhookDispatcher(JOB_STORE)
 log.info("Output dir: %s; job state dir: %s", OUTPUT_DIR, STATE_DIR)
 
 MIME_TYPES = {
@@ -1159,6 +1161,13 @@ def resume_creation_queue() -> None:
         log.warning("Marked %d interrupted creation jobs as failed", interrupted)
     for queued_job in JOB_STORE.queued_ids():
         JOB_EXECUTOR.submit(_execute_async_job, queued_job)
+    WEBHOOK_DISPATCHER.start()
+
+
+@app.on_event("shutdown")
+def stop_webhook_dispatcher() -> None:
+    """Stop the durable webhook outbox poller cleanly during process shutdown."""
+    WEBHOOK_DISPATCHER.stop()
 
 
 @app.post("/api/v1/jobs", status_code=202)
@@ -1232,6 +1241,23 @@ def download_creation_job(job_id: str, owner: str = Depends(guard)) -> FileRespo
             "X-Request-ID": uuid.uuid4().hex[:12],
         },
     )
+
+
+@app.get("/api/v1/jobs/{job_id}/webhook-deliveries")
+def get_job_webhook_deliveries(job_id: str, owner: str = Depends(guard)) -> dict:
+    """Inspect signed event delivery attempts for this tenant's job."""
+    deliveries = JOB_STORE.webhook_deliveries(owner, job_id)
+    if deliveries is None:
+        raise HTTPException(status_code=404, detail="Creation job not found.")
+    return {"job_id": job_id, "deliveries": deliveries}
+
+
+@app.post("/api/v1/jobs/{job_id}/webhook-deliveries/{delivery_id}/retry", status_code=202)
+def retry_job_webhook_delivery(job_id: str, delivery_id: str, owner: str = Depends(guard)) -> dict:
+    """Requeue a terminally failed delivery for its owning tenant."""
+    if not JOB_STORE.retry_webhook_delivery(owner, job_id, delivery_id):
+        raise HTTPException(status_code=409, detail="Delivery is not retryable or the job does not exist.")
+    return {"job_id": job_id, "delivery_id": delivery_id, "state": "queued"}
 
 
 @app.get("/api/v1/usage")

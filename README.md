@@ -19,6 +19,7 @@ engines/code_app.py      safe source validation + project ZIP packaging (no code
 core/engine_registry.py central specialist-engine catalogue and concurrency gates
 core/jobs.py             SQLite job persistence, tenant ownership, retention and cancellation
 core/agent_approvals.py  Persistent tenant-scoped approval queue for bounded agent tasks
+core/webhook_delivery.py Durable signed webhook dispatcher with retries and host allowlisting
 core/provider_registry.py non-secret provider configuration and engine coverage
 core/research_engine.py multi-provider source discovery and deduplication
 core/runtime.py          safe output dir, slugs, rate limiter
@@ -49,6 +50,8 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | POST | `/api/v1/jobs` | Queue an asynchronous artifact or workflow |
 | GET | `/api/v1/jobs/{job_id}` | Read tenant-scoped job status |
 | GET | `/api/v1/jobs/{job_id}/download` | Download a completed job artifact |
+| GET | `/api/v1/jobs/{job_id}/webhook-deliveries` | Inspect tenant-scoped event delivery attempts |
+| POST | `/api/v1/jobs/{job_id}/webhook-deliveries/{delivery_id}/retry` | Retry a terminally failed delivery |
 | DELETE | `/api/v1/jobs/{job_id}` | Cancel a queued job |
 | GET | `/api/v1/usage` | Read tenant usage totals |
 | POST | `/api/v1/research/search` | Search configured research providers with source provenance |
@@ -439,3 +442,16 @@ Example safe math tool call:
 ## Approval-controlled agent tasks (1.9.0)
 
 Agent task proposals are persisted in a separate SQLite store and scoped to the authenticated tenant. Creating a proposal never starts a worker. A caller must review the goal and request, then explicitly call the approve endpoint; rejection is also explicit. Approval submits only the existing bounded artifact/workflow job format to the established queue. Arbitrary code execution, external account actions, and paid inference are not enabled by this workflow. Approval records expire according to `AURORA_AGENT_APPROVAL_RETENTION_HOURS` (default 24). This is an approval gate for creation jobs, not a general autonomous agent runtime or distributed worker system.
+
+
+## Durable job events and webhooks (1.10.0)
+
+Job lifecycle events (`job.queued`, `job.completed`, `job.failed`, `job.cancelled`) are written to a SQLite transactional outbox in the same transaction as the job state change. Delivery is at-least-once, uses HMAC-SHA256 signatures, bounded timeouts, no redirects, exponential backoff and a finite retry limit. Consumers should deduplicate using `X-Aurora-Delivery`.
+
+Webhook targets are configured by the deployment operator only; API clients cannot submit callback URLs. Configure `AURORA_WEBHOOK_ALLOWED_HOSTS` as a comma-separated exact hostname allowlist, then `AURORA_WEBHOOKS_JSON` as a JSON object keyed by the authenticated principal (for example `tenant:acme`) with `url` and a random `secret` of at least 32 characters. Every destination must use HTTPS, standard port 443, and its hostname must be in the allowlist. Example shape:
+
+```json
+{"tenant:acme":{"url":"https://hooks.example.com/aurora","secret":"replace-with-a-long-random-secret-value"}}
+```
+
+If no endpoint is configured for a tenant, its outbox event is marked `skipped`; no outbound request is made. Delivery attempts can be inspected through `GET /api/v1/jobs/{job_id}/webhook-deliveries`; terminal failures can be retried by the owning tenant. The queue and outbox require `AURORA_STATE_DIR` to point to persistent storage in production. The current job executor remains process-local; this release does not claim a distributed worker cluster or shared multi-region queue.
