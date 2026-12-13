@@ -200,3 +200,26 @@ def test_runtime_metrics_endpoint_exposes_bounded_aggregate_data():
     assert all(route.startswith("/") or route == "_other" for route in body["routes"])
     assert all(isinstance(item["requests"], int) for item in body["routes"].values())
     assert "query" not in response.text.lower()
+
+
+def test_capability_catalogue_exposes_all_fifteen_families():
+    response = client.get("/api/v1/capabilities")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["capability_count"] == 15
+    assert body["planned"] >= 1
+    items = {item["id"]: item for item in body["capabilities"]}
+    assert items["software"]["status"] == "available"
+    assert items["research"]["status"] == "planned"
+    assert "/api/v1/smart-create" in items["software"]["endpoints"]
+
+
+def test_math_summary_and_safe_formula_endpoints():
+    summary = client.post("/api/v1/math/summarize", json={"values": [2, 4, 6]})
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["mean"] == 4.0
+    formula = client.post("/api/v1/math/evaluate", json={"expression": "(12 + 8) / 4"})
+    assert formula.status_code == 200
+    assert formula.json()["value"] == 5.0
+    unsafe = client.post("/api/v1/math/evaluate", json={"expression": "__import__('os').system('echo bad')"})
+    assert unsafe.status_code == 422
