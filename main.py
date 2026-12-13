@@ -49,6 +49,7 @@ from core.capabilities import capability_snapshot
 from core.mcp_server import TOOLS as MCP_TOOLS, handle_message as handle_mcp_message
 from core.jobs import JobStore
 from core.agent_approvals import AgentApprovalStore
+from core.webhooks import WebhookStore, deliver_one
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
@@ -75,7 +76,7 @@ from core.runtime import (
 from core.validator import ValidationError, Validator
 from schemas import (
     AgentPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
-    AgentTaskSubmissionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
+    AgentTaskSubmissionRequest, WebhookSubscriptionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
     ResearchSearchRequest, SpeechRequest, SupportAnswerRequest, TranslationBatchRequest,
     TranslationDocumentRequest, TranslationRequest, WorkflowCreationRequest,
 )
@@ -87,7 +88,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "1.9.0"
+VERSION = "2.0.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -122,6 +123,9 @@ AGENT_APPROVALS = AgentApprovalStore(
     STATE_DIR / "agent_approvals.sqlite3",
     retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
 )
+WEBHOOK_ALLOWED_HOSTS = {host.strip().lower() for host in os.getenv("AURORA_WEBHOOK_ALLOWED_HOSTS", "").split(",") if host.strip()}
+WEBHOOK_STORE = WebhookStore(STATE_DIR / "webhooks.sqlite3", allowed_hosts=WEBHOOK_ALLOWED_HOSTS)
+WEBHOOK_STOP = threading.Event()
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, min(8, env_int("AURORA_JOB_WORKERS", 2))))
 log.info("Output dir: %s; job state dir: %s", OUTPUT_DIR, STATE_DIR)
 
@@ -873,6 +877,31 @@ def reject_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
     return {"approval_id": approval_id, "state": "rejected"}
 
 
+@app.post("/api/v1/webhooks", status_code=201)
+def create_webhook_subscription(payload: WebhookSubscriptionRequest, owner: str = Depends(guard)) -> dict:
+    """Register a signed HTTPS callback on an operator-allowlisted hostname."""
+    if not WEBHOOK_ALLOWED_HOSTS:
+        raise HTTPException(status_code=503, detail="Webhook delivery is disabled; the operator has not configured AURORA_WEBHOOK_ALLOWED_HOSTS.")
+    try:
+        return WEBHOOK_STORE.create_subscription(owner, payload.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/webhooks")
+def list_webhook_subscriptions(owner: str = Depends(guard)) -> dict:
+    return {"subscriptions": WEBHOOK_STORE.list_subscriptions(owner)}
+
+
+@app.delete("/api/v1/webhooks/{subscription_id}", status_code=200)
+def delete_webhook_subscription(subscription_id: str, owner: str = Depends(guard)) -> dict:
+    if not WEBHOOK_STORE.delete_subscription(owner, subscription_id):
+        raise HTTPException(status_code=404, detail="Webhook subscription not found.")
+    return {"subscription_id": subscription_id, "state": "disabled"}
+
+
 @app.get("/ops/metrics")
 def runtime_metrics() -> dict:
     """Aggregate, privacy-preserving process telemetry for production monitoring."""
@@ -1086,6 +1115,32 @@ def media_image_to_video(
         MEDIA_VIDEO_SLOT.release()
 
 
+def _emit_job_webhook(job_id: str, event_type: str) -> None:
+    """Queue a minimal lifecycle event for active tenant-owned subscriptions."""
+    try:
+        details = JOB_STORE.event_details(job_id)
+        if not details:
+            return
+        WEBHOOK_STORE.enqueue(
+            details["owner_digest"], f"{job_id}:{event_type}", event_type,
+            {"job_id": job_id, "title": details["title"], "engine": details["engine_type"],
+             "state": details["state"], "status_url": f"/api/v1/jobs/{job_id}"},
+        )
+    except Exception:
+        log.exception("Could not enqueue webhook event for job [%s]", job_id)
+
+
+def _webhook_dispatch_loop() -> None:
+    """Deliver due outbox records; durable state and leases make restarts safe."""
+    while not WEBHOOK_STOP.is_set():
+        try:
+            if not deliver_one(WEBHOOK_STORE):
+                WEBHOOK_STOP.wait(2.0)
+        except Exception:
+            log.exception("Webhook dispatcher encountered an unexpected error")
+            WEBHOOK_STOP.wait(2.0)
+
+
 def _execute_async_job(job_id: str) -> None:
     """Run a persisted creation task and leave its verified artifact for retrieval."""
     payload = JOB_STORE.claim(job_id)
@@ -1140,11 +1195,14 @@ def _execute_async_job(job_id: str) -> None:
             duration_ms=int(headers.get("x-aurora-duration-ms", "0") or 0),
         )
         completed = True
+        _emit_job_webhook(job_id, "job.completed")
     except HTTPException as exc:
         JOB_STORE.fail(job_id, str(exc.detail))
+        _emit_job_webhook(job_id, "job.failed")
     except Exception as exc:  # do not leak request data or secrets into job status
         log.exception("Async creation job failed [%s]", job_id)
         JOB_STORE.fail(job_id, f"Creation failed ({type(exc).__name__}).")
+        _emit_job_webhook(job_id, "job.failed")
     finally:
         if artifact is not None and not completed:
             safe_unlink(artifact)
@@ -1153,6 +1211,8 @@ def _execute_async_job(job_id: str) -> None:
 @app.on_event("startup")
 def resume_creation_queue() -> None:
     """Fail interrupted executions transparently and resume jobs still queued in SQLite."""
+    if not any(t.name == "aurora-webhook-dispatcher" for t in threading.enumerate()):
+        threading.Thread(target=_webhook_dispatch_loop, name="aurora-webhook-dispatcher", daemon=True).start()
     JOB_STORE.purge_expired()
     interrupted = JOB_STORE.fail_interrupted()
     if interrupted:
@@ -1202,6 +1262,7 @@ def get_creation_job(job_id: str, owner: str = Depends(guard)) -> dict:
 def cancel_creation_job(job_id: str, owner: str = Depends(guard)) -> dict:
     """Cancel a job that has not begun execution."""
     if JOB_STORE.cancel(owner, job_id):
+        _emit_job_webhook(job_id, "job.cancelled")
         return {"job_id": job_id, "state": "cancelled"}
     existing = JOB_STORE.get(owner, job_id)
     if existing is None:

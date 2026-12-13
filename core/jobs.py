@@ -229,3 +229,15 @@ class JobStore:
         result["updated_at"] = int(result["updated_at"])
         result["expires_at"] = int(result["expires_at"])
         return result
+
+    def event_details(self, job_id: str) -> dict[str, str] | None:
+        """Return minimal event metadata without exposing request payloads or tenant IDs."""
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT owner_digest, title, engine_type, state FROM creation_jobs WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"owner_digest": row["owner_digest"], "title": row["title"],
+                "engine_type": row["engine_type"], "state": row["state"]}

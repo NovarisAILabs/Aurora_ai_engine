@@ -200,3 +200,8 @@ class AgentTaskSubmissionRequest(BaseModel):
         if self.request.tasks and any(task.allow_paid_inference for task in self.request.tasks):
             raise ValueError("Agent approval workflows do not accept paid-inference tasks.")
         return self
+
+
+class WebhookSubscriptionRequest(BaseModel):
+    """HTTPS endpoint for signed job lifecycle notifications."""
+    url: str = Field(min_length=12, max_length=2048)
