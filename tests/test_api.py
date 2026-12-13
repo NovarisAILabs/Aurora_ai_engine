@@ -18,6 +18,27 @@ def test_health_lists_engines():
     assert isinstance(body["unavailable"], dict)
 
 
+def test_readiness_reports_all_required_engines():
+    response = client.get("/readyz")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert set(body["required_engines"]) == set(main.ENGINE_SPECS)
+    assert set(body["available_engines"]) == set(main.ENGINE_SPECS)
+    assert body["missing_engines"] == []
+    assert body["paid_inference_default"] is False
+
+
+def test_readiness_degrades_when_required_engine_is_missing(monkeypatch):
+    monkeypatch.delitem(main.ENGINES, "video")
+    response = client.get("/readyz")
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "degraded"
+    assert "video" in body["missing_engines"]
+    assert body["workflow_create"] is False
+
+
 def test_ui_is_served():
     assert "AURORA" in client.get("/").text
 

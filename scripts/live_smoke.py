@@ -232,7 +232,16 @@ def main() -> int:
         print(f"FAIL health check: {exc}", file=sys.stderr)
         return 2
 
-    print(f"AURORA {health.get('version', 'unknown')} — {health.get('status', 'unknown')}")
+    try:
+        with urllib.request.urlopen(f"{args.base_url.rstrip('/')}/readyz", timeout=args.timeout) as response:
+            readiness = json.loads(response.read().decode("utf-8"))
+            if response.status != 200 or readiness.get("status") != "ready":
+                raise RuntimeError(f"Readiness gate returned an unexpected state: {readiness}")
+    except Exception as exc:
+        print(f"FAIL readiness gate: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"AURORA {health.get('version', 'unknown')} — {health.get('status', 'unknown')} / {readiness.get('status')}")
     registered = set(health.get("engines", []))
     required = {"code", "design", "document", "image", "presentation", "spreadsheet", "video"}
     missing = sorted(required - registered)
