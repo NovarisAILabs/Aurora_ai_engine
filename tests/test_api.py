@@ -132,7 +132,7 @@ def test_multi_artifact_workflow_returns_bundle_and_manifest(tmp_path, monkeypat
 
     def fake_render(engine_type, title, data, theme, allow_paid_inference=False):
         path = tmp_path / f"{title.replace(' ', '_')}.png"
-        path.write_bytes(b"\\x89PNG\\r\\n\\x1a\\n" + b"x" * 600)
+        path.write_bytes(bytes([137, 80, 78, 71, 13, 10, 26, 10]) + b"x" * 600)
         generated.append(path)
         return FileResponse(path=str(path), filename=path.name)
 
