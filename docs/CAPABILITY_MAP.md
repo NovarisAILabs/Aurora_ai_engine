@@ -4,25 +4,25 @@ This map describes the current platform contract. Capability families are not al
 
 | Capability family | Current status | Existing implementation |
 |---|---|---|
-| Research and discovery | Planned | No production web-search/source-verification adapter exposed |
+| Research and discovery | Partial | Multi-provider source discovery; requires Tavily, Brave Search or SerpAPI configuration; no automatic fact-checking |
 | Software and development | Available | Code project packaging and smart-create |
-| Data and mathematics | Partial | Spreadsheet/design plus safe math endpoints |
-| Agents and automation | Planned | No durable agent scheduler, approvals or webhook runner |
+| Data and mathematics | Available | Shared spreadsheet/design engines and safe math endpoints |
+| Agents and automation | Partial | Tenant-scoped async jobs and multi-engine artifact workflows; no general autonomous agent or scheduler |
 | Documents and knowledge | Available | DOCX/PDF generation and media embedding |
-| Productivity and office | Partial | Documents, spreadsheets, presentations, bounded workflows |
+| Productivity and office | Available | Documents, spreadsheets, presentations, bounded workflows and async job execution |
 | Design and creativity | Available | PNG banners, posters and charts |
 | Image intelligence | Partial | Provider-backed generation and media-reference workflows |
 | Video intelligence | Partial | Local motion/slideshow renderer; hosted AI video is provider-dependent |
 | Audio and speech | Partial | Narration in supported video workflows; no standalone audio API |
 | Multimodal intelligence | Partial | Image/video upload and inspection paths |
 | Communication and support | Planned | No production support-agent runtime |
-| API and integration | Available | Versioned HTTP API and OpenAPI; SDK, MCP and webhooks remain future work |
+| API and integration | Available | HTTP API, OpenAPI, tenant-key support, provider catalogue and Python/Node SDKs; MCP and outbound webhooks remain future work |
 | Education and learning | Partial | Educational content artifacts; no adaptive tutor |
 | Business and operations | Partial | Reports, charts and spreadsheets; no CRM/ERP connectors |
 
 ## Shared platform requirements
 
-The current shared foundation includes request validation, specialist-engine routing, provider failover, artifact verification, API-key gating, per-IP rate limiting, bounded workflows, media references, request IDs, health/readiness checks and privacy-preserving aggregate metrics.
+The shared foundation includes a central engine registry, specialist routing, provider failover, artifact verification, shared API-key and tenant identity handling, per-IP and per-tenant in-process rate limits, SQLite-backed async jobs, bounded multi-engine workflows, media references, research-provider adapters, request IDs, health/readiness checks and privacy-preserving aggregate metrics.
 
 The next production layers are:
 
