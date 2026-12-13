@@ -88,7 +88,13 @@ MEDIA_VIDEO_SLOT = threading.BoundedSemaphore(1)
 
 # --------------------------------------------------------------------------- storage
 OUTPUT_DIR = resolve_output_dir(os.getenv("AURORA_OUTPUT_DIR", "generated"))
-purge_stale(OUTPUT_DIR, env_int("AURORA_RETENTION_MINUTES", 60) * 60)
+purge_stale(
+    OUTPUT_DIR,
+    max(
+        env_int("AURORA_RETENTION_MINUTES", 60) * 60,
+        env_int("AURORA_JOB_RETENTION_HOURS", 24) * 3600,
+    ),
+)
 STATE_DIR = Path(os.getenv("AURORA_STATE_DIR", str(OUTPUT_DIR / ".state"))).expanduser()
 JOB_STORE = JobStore(
     STATE_DIR / "creation_jobs.sqlite3",
@@ -362,6 +368,15 @@ def capabilities(_: str = Depends(guard)) -> dict:
     return capability_snapshot(set(ENGINES), research_configured=bool(configured_research_providers()))
 
 
+@app.get("/api/v1/engines")
+def engine_catalogue(_: str = Depends(guard)) -> dict:
+    """Expose the seven specialist engines and their live load state."""
+    snapshot = REGISTRY.snapshot()
+    for engine_id, details in snapshot.items():
+        details["status"] = "available" if engine_id in ENGINES else "unavailable"
+    return {"service": "AURORA Creation Engine", "engines": snapshot}
+
+
 @app.get("/api/v1/providers")
 def providers(_: str = Depends(guard)) -> dict:
     """Return configured provider names and engine coverage without exposing secrets."""
@@ -615,6 +630,8 @@ def _execute_async_job(job_id: str) -> None:
     payload = JOB_STORE.claim(job_id)
     if payload is None:
         return
+    artifact: Path | None = None
+    completed = False
     try:
         if payload.get("job_type") == "workflow":
             workflow = WorkflowCreationRequest.model_validate({"title": payload.get("title"), "tasks": payload.get("tasks")})
@@ -661,16 +678,21 @@ def _execute_async_job(job_id: str) -> None:
             artifact_status=headers.get("x-aurora-artifact-status", "generated"),
             duration_ms=int(headers.get("x-aurora-duration-ms", "0") or 0),
         )
+        completed = True
     except HTTPException as exc:
         JOB_STORE.fail(job_id, str(exc.detail))
     except Exception as exc:  # do not leak request data or secrets into job status
         log.exception("Async creation job failed [%s]", job_id)
         JOB_STORE.fail(job_id, f"Creation failed ({type(exc).__name__}).")
+    finally:
+        if artifact is not None and not completed:
+            safe_unlink(artifact)
 
 
 @app.on_event("startup")
 def resume_creation_queue() -> None:
     """Fail interrupted executions transparently and resume jobs still queued in SQLite."""
+    JOB_STORE.purge_expired()
     interrupted = JOB_STORE.fail_interrupted()
     if interrupted:
         log.warning("Marked %d interrupted creation jobs as failed", interrupted)
