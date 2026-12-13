@@ -42,7 +42,7 @@ def blueprint_issue(engine_type: str, data: Any) -> str | None:
 
     elif engine_type == "design":
         kind = str(data.get("kind", "chart")).lower()
-        if kind == "banner":
+        if kind in {"banner", "poster"}:
             if not str(data.get("message", "")).strip():
                 return "Banner designs need a non-empty message."
         elif kind in {"chart", "bar", "line", "pie"}:
