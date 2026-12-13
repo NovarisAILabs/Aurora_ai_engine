@@ -322,7 +322,8 @@ def health() -> dict:
     return {
         "status": "ok" if all(name in ENGINES for name in ("spreadsheet", "presentation", "document", "design", "image", "video", "code")) else "degraded",
         "service": "AURORA Creation Engine",
-        "workflow_create": True,
+        "workflow_create": all(name in ENGINES for name in ENGINE_SPECS),
+        "missing_engines": sorted(set(ENGINE_SPECS).difference(ENGINES)),
         "version": VERSION,
         "engines": sorted(ENGINES.keys()),
         "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
