@@ -1,6 +1,6 @@
 # AURORA Creation Engine
 
-A standalone modular Python FastAPI creation platform with seven specialist engines, a shared validation/runtime layer, a public 15-family capability catalogue, safe math APIs, and a versioned HTTP interface for independent client applications.
+A standalone modular Python FastAPI creation platform with seven specialist artifact engines, translation, speech, education, support, business analytics and agent-planning services, a shared validation/runtime layer, a public capability catalogue, safe math APIs, and a versioned HTTP interface for independent client applications.
 
 ## Architecture
 
@@ -52,6 +52,17 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | GET | `/api/v1/usage` | Read tenant usage totals |
 | POST | `/api/v1/research/search` | Search configured research providers with source provenance |
 | POST | `/api/v1/research/pack` | Generate a research brief, source workbook and slide deck bundle |
+| POST | `/api/v1/translate` | Translate text with automatic source-language detection |
+| POST | `/api/v1/translate/batch` | Translate up to 50 text segments |
+| POST | `/api/v1/translate/detect` | Identify the likely language of text |
+| GET | `/api/v1/translate/languages` | List languages supported by configured providers |
+| POST | `/api/v1/audio/speech` | Generate a standalone MP3 speech file |
+| POST | `/api/v1/audio/transcribe` | Transcribe a stored audio reference with explicit approval |
+| POST | `/api/v1/education/lesson` | Build a structured lesson scaffold |
+| POST | `/api/v1/education/quiz` | Build source-grounded practice questions |
+| POST | `/api/v1/support/answer` | Retrieve relevant passages from supplied support knowledge |
+| POST | `/api/v1/business/metrics` | Analyse KPI changes from supplied figures |
+| POST | `/api/v1/agents/plan` | Create a bounded, approval-aware internal task plan |
 | GET | `/api/v1/providers` | Non-secret provider configuration and engine coverage |
 | POST | `/api/v1/jobs` | Queue an asynchronous artifact or multi-engine workflow |
 | GET | `/api/v1/jobs/{job_id}` | Read tenant-scoped job status |
@@ -67,7 +78,7 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 
 ## Independent API clients
 
-See [API Quickstart](docs/API_QUICKSTART.md) for authentication, asynchronous jobs, research, usage, SDKs, request examples and error handling. See [Capability Map](docs/CAPABILITY_MAP.md) for the honest status of all 15 platform capability families.
+See [API Quickstart](docs/API_QUICKSTART.md) for authentication, asynchronous jobs, research, usage, SDKs, request examples and error handling. See [Capability Map](docs/CAPABILITY_MAP.md) for the honest status of all 16 platform capability families.
 
 ## Studio behaviour
 
@@ -364,3 +375,31 @@ For image captioning and sampled video key-frame descriptions, configure `HF_TOK
 - The telemetry is process-local and resets when the service restarts. It is intended for lightweight operational visibility, not as a replacement for durable metrics storage or distributed tracing.
 - GitHub Actions workflow **AURORA Production Monitor** checks `/health`, `/readyz`, `/ops/metrics`, and the seven-engine inventory every 30 minutes. It retries transient failures, writes a JSON report, and uploads that report as a short-lived workflow artifact. It performs read-only checks and never generates media or calls paid inference.
 - Run the monitor manually from **Actions → AURORA Production Monitor → Run workflow** to check production on demand.
+
+
+## Translation and language intelligence
+
+Configure one or more provider integrations:
+- `DEEPL_API_KEY` (optionally `DEEPL_API_BASE` for Free or Pro API hosts).
+- `GOOGLE_TRANSLATE_API_KEY`.
+- `LIBRETRANSLATE_URL` and optionally `LIBRETRANSLATE_API_KEY`.
+
+The API automatically detects source language locally when `source_language` is `auto`. Translation then tries configured providers in order: DeepL, Google Cloud Translation, and LibreTranslate. Provider support differs by language and pair; `GET /api/v1/translate/languages` returns the union of catalogues that configured providers successfully expose. A configured provider may still reject a particular pair or quota. Text is sent only to providers explicitly configured by the operator.
+
+```json
+{
+  "text": "Good morning, how are you?",
+  "source_language": "auto",
+  "target_language": "yo"
+}
+```
+
+Batch translation accepts 1-50 segments at `POST /api/v1/translate/batch`. Language detection is also available without a translation provider through `POST /api/v1/translate/detect`.
+
+## Additional capability services
+
+- Audio speech synthesis uses the existing Edge TTS dependency. Audio transcription reuses the uploaded-media workflow and requires both request-level and server-level hosted-inference approval.
+- Education endpoints generate lesson scaffolds and source-grounded practice prompts; they do not claim to independently verify curriculum facts.
+- Support answers retrieve passages from a caller-supplied knowledge set and refuse to invent an answer when no relevant passage is found.
+- Business KPI analysis uses only caller-supplied values. It does not fetch or fabricate company metrics.
+- Agent planning validates a bounded allowlist of internal actions. It does not execute arbitrary code or external account side effects.
