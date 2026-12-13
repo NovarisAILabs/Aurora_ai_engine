@@ -106,7 +106,7 @@ class VideoEngine:
                     f"{title}_{idx}",
                     {"prompt": prompt, "seed": 100 + idx,
                      "allow_paid_inference": bool(data.get("allow_paid_inference", False))},
-                    {"width": 1280, "height": 720},
+                    {"width": int(os.getenv("AURORA_VIDEO_WIDTH", "854")), "height": int(os.getenv("AURORA_VIDEO_HEIGHT", "480"))},
                 )
                 temp_assets.append(img_path)
                 overlay_text = str(scene.get("overlay_text") or scene.get("caption") or scene.get("title") or "").strip()
@@ -139,7 +139,7 @@ class VideoEngine:
                     img_clip = img_clip.set_audio(audio_clip)
                 clips.append(img_clip)
 
-            final_video = concatenate_videoclips(clips, method="compose")
+            final_video = concatenate_videoclips(clips, method="chain")
             out_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=self.extension)
             out_path = Path(out_tmp.name)
             out_tmp.close()
@@ -153,11 +153,14 @@ class VideoEngine:
             audio_tmp.close()
             audio_tmp_path.unlink(missing_ok=True)
 
+            render_fps = max(12, min(24, int(os.getenv("AURORA_VIDEO_FPS", "20"))))
             final_video.write_videofile(
                 str(out_path),
-                fps=24,
+                fps=render_fps,
                 codec="libx264",
                 audio_codec="aac",
+                preset="ultrafast",
+                threads=1,
                 temp_audiofile=str(audio_tmp_path),
                 remove_temp=True,
                 logger=None,
