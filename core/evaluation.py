@@ -9,8 +9,7 @@ from core.mcp_server import PROTOCOL_VERSION, handle_message
 def _check_math() -> dict[str, Any]:
     evaluated = evaluate_expression("(12 + 8) / 4")
     summary = summarize_values([2, 4, 6])
-    value = evaluated.get("result", evaluated.get("value", 0))
-    return {"passed": float(value) == 5.0 and summary.get("count") == 3 and summary.get("mean") == 4,
+    return {"passed": float(evaluated) == 5.0 and summary.get("count") == 3 and summary.get("mean") == 4,
             "details": {"expression": evaluated, "summary_count": summary.get("count")}}
 
 def _check_mcp() -> dict[str, Any]:
