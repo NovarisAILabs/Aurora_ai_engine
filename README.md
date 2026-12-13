@@ -1,6 +1,6 @@
 # AURORA Creation Engine
 
-A modular Python FastAPI backend that generates real downloadable files — Excel spreadsheets, PowerPoint presentations, Word documents, and PNG graphics — through a hybrid architecture: independent specialist engines built on a shared core for math, rendering, and validation.
+A modular Python FastAPI backend that generates real downloadable files — Excel spreadsheets, PowerPoint presentations, Word/PDF documents, PNG graphics, narrated videos, and Code/App project ZIPs — through a hybrid architecture: independent specialist engines built on a shared core for math, rendering, and validation.
 
 ## Architecture
 
@@ -15,6 +15,7 @@ engines/document.py      python-docx -> .docx (headings, paragraphs, tables)
 engines/design.py        Pillow -> .png (bar/line/pie charts, banners)
 engines/image.py         AI image generation (Pollinations / Hugging Face FLUX, labelled local fallback)
 engines/video.py         narrated multi-scene .mp4 (images + edge-tts + moviepy)
+engines/code_app.py      safe source validation + project ZIP packaging (no code execution)
 core/runtime.py          safe output dir, slugs, rate limiter
 ```
 
