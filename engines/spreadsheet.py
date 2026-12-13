@@ -7,11 +7,13 @@ from typing import Any, Dict, List
 
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
+from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from core.math_engine import MathEngine
 from core.validator import ValidationError, Validator
+from core.media_assets import build_image_asset, normalize_image_specs
 
 THEME_DEFAULT = {"primary": "1F4E79", "accent": "DDEBF7", "font": "Calibri"}
 
@@ -47,8 +49,22 @@ class SpreadsheetEngine:
         if isinstance(chart_spec, dict) and chart_spec.get("series"):
             self._add_chart(ws, chart_spec, palette)
 
+        visual_paths = []
+        for idx, visual_spec in enumerate(normalize_image_specs(data.get("images"))):
+            visual_path = build_image_asset(visual_spec, f"{title}_visual_{idx + 1}", 640, 360, seed=200 + idx)
+            visual_paths.append(visual_path)
+            visual = XLImage(str(visual_path))
+            visual.width = min(480, visual.width)
+            visual.height = min(270, visual.height)
+            anchor = visual_spec.get("cell", visual_spec.get("anchor", f"D{2 + idx * 20}")) if isinstance(visual_spec, dict) else f"D{2 + idx * 20}"
+            ws.add_image(visual, str(anchor))
+
         path = Validator.temp_path(self.extension)
-        wb.save(path)
+        try:
+            wb.save(path)
+        finally:
+            for visual_path in visual_paths:
+                visual_path.unlink(missing_ok=True)
         size = Validator.verify_file(path, self.extension)
         _ = (size, started)
         return path
