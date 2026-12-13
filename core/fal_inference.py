@@ -34,7 +34,7 @@ def _safe_url(value: str, allowed_host: str) -> str:
 def _media_url(value: str) -> str:
     parsed = urlparse(value)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not (host == "fal.media" or host.endswith(_MEDIA_SUFFIX)):
+    if parsed.scheme != "https" or not (host == "fal.media" or host.endswith(_MEDIA_SUFFIX) or host == "storage.googleapis.com"):
         raise FalInferenceError("Inference result contained an unsupported media URL.")
     return value
 
@@ -75,6 +75,8 @@ def generate_media(model_id: str, payload: dict, media_kind: str, timeout_second
             if status.get("error"):
                 raise FalInferenceError("Hosted inference reported a generation error.")
             break
+        if state in {"FAILED", "CANCELLED"}:
+            raise FalInferenceError("Hosted inference job did not complete successfully.")
         if state not in {"IN_QUEUE", "IN_PROGRESS"}:
             raise FalInferenceError("Hosted inference returned an unknown job state.")
         if time.monotonic() >= deadline:
