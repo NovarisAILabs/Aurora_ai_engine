@@ -1,6 +1,6 @@
 # AURORA Creation Engine
 
-A modular Python FastAPI backend that generates real downloadable files — Excel spreadsheets, PowerPoint presentations, Word/PDF documents, PNG graphics, narrated videos, and Code/App project ZIPs — through a hybrid architecture: independent specialist engines built on a shared core for math, rendering, and validation.
+A standalone modular Python FastAPI creation platform with seven specialist engines, a shared validation/runtime layer, a public 15-family capability catalogue, safe math APIs, and a versioned HTTP interface for independent client applications.
 
 ## Architecture
 
@@ -13,9 +13,13 @@ engines/spreadsheet.py   openpyxl -> .xlsx (formulas, charts, styling)
 engines/presentation.py  python-pptx -> .pptx (titles, bullets, speaker notes)
 engines/document.py      python-docx -> .docx (headings, paragraphs, tables)
 engines/design.py        Pillow -> .png (bar/line/pie charts, banners)
-engines/image.py         AI image generation (Pollinations / Hugging Face FLUX, labelled local fallback)
+engines/image.py         Provider-backed AI image generation (fails honestly when providers are unavailable)
 engines/video.py         narrated multi-scene .mp4 (images + edge-tts + moviepy)
 engines/code_app.py      safe source validation + project ZIP packaging (no code execution)
+core/engine_registry.py central specialist-engine catalogue and concurrency gates
+core/jobs.py             SQLite job persistence, tenant ownership, retention and cancellation
+core/provider_registry.py non-secret provider configuration and engine coverage
+core/research_engine.py multi-provider source discovery and deduplication
 core/runtime.py          safe output dir, slugs, rate limiter
 ```
 
@@ -38,13 +42,36 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | --- | --- | --- |
 | GET | `/health` | Liveness status + loaded engines |
 | GET | `/readyz` | Strict readiness gate; returns HTTP 503 if any required engine failed to load |
+| GET | `/api/v1/capabilities` | Live status catalogue for all 15 capability families |
+| GET | `/api/v1/engines` | Live status and contract for the seven specialist engines |
+| GET | `/api/v1/providers` | Non-secret provider configuration and engine coverage |
+| POST | `/api/v1/jobs` | Queue an asynchronous artifact or workflow |
+| GET | `/api/v1/jobs/{job_id}` | Read tenant-scoped job status |
+| GET | `/api/v1/jobs/{job_id}/download` | Download a completed job artifact |
+| DELETE | `/api/v1/jobs/{job_id}` | Cancel a queued job |
+| GET | `/api/v1/usage` | Read tenant usage totals |
+| POST | `/api/v1/research/search` | Search configured research providers with source provenance |
+| POST | `/api/v1/research/pack` | Generate a research brief, source workbook and slide deck bundle |
+| GET | `/api/v1/providers` | Non-secret provider configuration and engine coverage |
+| POST | `/api/v1/jobs` | Queue an asynchronous artifact or multi-engine workflow |
+| GET | `/api/v1/jobs/{job_id}` | Read tenant-scoped job status |
+| GET | `/api/v1/jobs/{job_id}/download` | Download a completed job artifact |
+| DELETE | `/api/v1/jobs/{job_id}` | Cancel a queued job |
+| GET | `/api/v1/usage` | Read tenant job and artifact usage |
+| POST | `/api/v1/research/search` | Search configured research providers with source provenance |
+| POST | `/api/v1/math/summarize` | Bounded descriptive statistics for numeric values |
+| POST | `/api/v1/math/evaluate` | Safe arithmetic expression evaluation (no code execution) |
 | POST | `/api/v1/smart-create` | Turn a natural-language prompt into a generated artifact |
 | POST | `/api/v1/create` | Create a single file and return it as a download |
 | POST | `/api/v1/workflow-create` | Build up to six artifacts sequentially and download one ZIP bundle |
 
+## Independent API clients
+
+See [API Quickstart](docs/API_QUICKSTART.md) for authentication, asynchronous jobs, research, usage, SDKs, request examples and error handling. See [Capability Map](docs/CAPABILITY_MAP.md) for the honest status of all 15 platform capability families.
+
 ## Studio behaviour
 
-Natural-language prompts in the studio use `/api/v1/smart-create` and the multi-provider planner. Pasting a JSON payload continues to use `/api/v1/create` for deterministic/manual builds. The Code / App engine packages validated source files and generated image assets into a ZIP; generated code is **not executed** by this service. Run projects only in a separately isolated environment after review.
+Natural-language prompts in the studio use `/api/v1/smart-create` and the multi-provider planner. Pasting a JSON payload continues to use `/api/v1/create` for deterministic/manual builds. The Code / App engine packages validated source files and generated image assets into a ZIP; generated code is **not executed** by this service. Hosted planning is attempted first; deterministic local-router output is explicitly identified as a fallback and is not represented as generative AI. Image generation fails clearly if every configured image provider is unavailable; it does not return a decorative placeholder as the requested image. Run projects only in a separately isolated environment after review.
 
 ### Shared visual assets
 

@@ -1,0 +1,43 @@
+"""Public capability catalogue for the standalone AURORA Creation Engine."""
+from __future__ import annotations
+
+from typing import Any
+
+CAPABILITIES: tuple[dict[str, Any], ...] = (
+    {"id": "research", "name": "Research and discovery", "status": "partial", "configured": False, "engines": [], "endpoints": ["/api/v1/research/search", "/api/v1/research/pack"], "description": "Multi-provider source discovery with URL provenance and deduplication. Requires a configured search provider; source fact-checking is not automatic."},
+    {"id": "software", "name": "Software and development", "status": "available", "engines": ["code"], "endpoints": ["/api/v1/smart-create", "/api/v1/create", "/api/v1/jobs"], "description": "Generate and package source projects; generated code is not executed by the service."},
+    {"id": "data", "name": "Data and mathematics", "status": "available", "engines": ["spreadsheet", "design"], "endpoints": ["/api/v1/math/summarize", "/api/v1/math/evaluate", "/api/v1/create"], "description": "Spreadsheet creation, charting, safe arithmetic and descriptive statistics."},
+    {"id": "agents", "name": "Agents and automation", "status": "partial", "engines": [], "endpoints": ["/api/v1/jobs", "/api/v1/workflow-create"], "description": "Tenant-scoped asynchronous artifact jobs and bounded multi-engine workflows. General autonomous agents, schedules and approval policies remain future work."},
+    {"id": "documents", "name": "Documents and knowledge", "status": "available", "engines": ["document"], "endpoints": ["/api/v1/create", "/api/v1/smart-create", "/api/v1/jobs"], "description": "DOCX and PDF generation with structured sections, tables and optional visuals."},
+    {"id": "productivity", "name": "Productivity and office", "status": "available", "engines": ["spreadsheet", "presentation", "document"], "endpoints": ["/api/v1/create", "/api/v1/workflow-create", "/api/v1/jobs"], "description": "Office artifacts and bounded multi-artifact workflows; calendar and mail integrations are not included."},
+    {"id": "design", "name": "Design and creativity", "status": "available", "engines": ["design"], "endpoints": ["/api/v1/create", "/api/v1/smart-create"], "description": "PNG graphics, posters, banners, charts and visual compositions."},
+    {"id": "image", "name": "Image intelligence", "status": "partial", "engines": ["image"], "endpoints": ["/api/v1/create", "/api/v1/media/upload", "/api/v1/media/inspect", "/api/v1/media/image-to-image"], "description": "Image generation depends on a reachable configured provider; media inspection and explicitly approved transformations are separate capabilities."},
+    {"id": "video", "name": "Video intelligence", "status": "partial", "engines": ["video"], "endpoints": ["/api/v1/create", "/api/v1/smart-create", "/api/v1/media/image-to-video"], "description": "Narrated local motion/slideshow rendering is available; genuine AI video depends on a configured approved provider."},
+    {"id": "audio", "name": "Audio and speech", "status": "partial", "engines": ["video"], "endpoints": ["/api/v1/smart-create"], "description": "Narration can be included in supported video workflows; standalone audio generation and transcription APIs are not yet exposed."},
+    {"id": "multimodal", "name": "Multimodal intelligence", "status": "partial", "engines": ["image", "video"], "endpoints": ["/api/v1/media/upload", "/api/v1/media/inspect", "/api/v1/media/image-to-image", "/api/v1/media/image-to-video"], "description": "Image and video upload/inspection paths; broad cross-modal reasoning is not yet exposed."},
+    {"id": "communication", "name": "Communication and support", "status": "planned", "engines": [], "endpoints": [], "description": "Customer-support agents, chatbots and shared knowledge assistants."},
+    {"id": "integrations", "name": "API and integration", "status": "available", "engines": [], "endpoints": ["/openapi.json", "/docs", "/api/v1/capabilities", "/api/v1/providers"], "description": "Versioned HTTP API, OpenAPI schema, provider registry, tenant-scoped key support and usage visibility. SDKs, MCP and outbound webhooks remain future work."},
+    {"id": "education", "name": "Education and learning", "status": "partial", "engines": ["document", "presentation", "spreadsheet"], "endpoints": ["/api/v1/smart-create", "/api/v1/create", "/api/v1/jobs"], "description": "Create learning materials and educational artifacts; adaptive tutoring is not included."},
+    {"id": "business", "name": "Business and operations", "status": "partial", "engines": ["spreadsheet", "document", "presentation", "design"], "endpoints": ["/api/v1/workflow-create", "/api/v1/math/summarize", "/api/v1/jobs", "/api/v1/usage"], "description": "Reports, operational spreadsheets, charts and tenant usage reporting; no CRM or ERP connectors."},
+)
+
+
+def capability_snapshot(loaded_engines: set[str], research_configured: bool = False) -> dict[str, Any]:
+    items = []
+    for item in CAPABILITIES:
+        missing = sorted(set(item["engines"]) - loaded_engines)
+        status = item["status"]
+        if item["engines"] and missing and status == "available":
+            status = "degraded"
+        current = {**item, "status": status, "missing_engines": missing}
+        if item["id"] == "research":
+            current["configured"] = bool(research_configured)
+        items.append(current)
+    return {
+        "service": "AURORA Creation Engine",
+        "catalogue_version": "2",
+        "capability_count": len(items),
+        "implemented_or_partial": sum(item["status"] in {"available", "partial", "degraded"} for item in items),
+        "planned": sum(item["status"] == "planned" for item in items),
+        "capabilities": items,
+    }

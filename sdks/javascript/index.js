@@ -1,0 +1,77 @@
+/** Minimal Node.js 18+ client for AURORA Creation Engine. */
+export class AuroraAPIError extends Error {
+  constructor(status, message, requestId = null) {
+    super(message);
+    this.name = "AuroraAPIError";
+    this.status = status;
+    this.requestId = requestId;
+  }
+}
+
+export class AuroraClient {
+  constructor({ baseUrl, apiKey, timeoutMs = 120000 }) {
+    if (!baseUrl) throw new TypeError("baseUrl is required");
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.apiKey = apiKey;
+    this.timeoutMs = timeoutMs;
+  }
+
+  async request(path, { method = "GET", body, binary = false } = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const headers = {};
+      if (this.apiKey) headers["X-API-Key"] = this.apiKey;
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      const response = await fetch(this.baseUrl + path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        let message = response.statusText || "AURORA request failed";
+        try {
+          const payload = await response.json();
+          message = payload.detail || payload.message || message;
+        } catch { /* retain the HTTP status message */ }
+        throw new AuroraAPIError(response.status, message, response.headers.get("X-Request-ID"));
+      }
+      if (binary) {
+        return {
+          bytes: Buffer.from(await response.arrayBuffer()),
+          filename: this.filename(response.headers.get("Content-Disposition")) || "aurora-artifact",
+          mediaType: response.headers.get("Content-Type") || "application/octet-stream",
+          headers: Object.fromEntries([...response.headers].filter(([key]) => key.startsWith("x-aurora-") || key === "x-request-id")),
+        };
+      }
+      return response.json();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  filename(disposition) {
+    if (!disposition) return null;
+    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
+    return match ? decodeURIComponent(match[1].replace(/"$/, "")) : null;
+  }
+
+  capabilities() { return this.request("/api/v1/capabilities"); }
+  engines() { return this.request("/api/v1/engines"); }
+  providers() { return this.request("/api/v1/providers"); }
+  usage() { return this.request("/api/v1/usage"); }
+  create(payload) { return this.request("/api/v1/create", { method: "POST", body: payload, binary: true }); }
+  smartCreate(engineType, prompt, options = {}) {
+    return this.request("/api/v1/smart-create", { method: "POST", body: { engine_type: engineType, prompt, ...options }, binary: true });
+  }
+  submitJob(payload) { return this.request("/api/v1/jobs", { method: "POST", body: payload }); }
+  getJob(jobId) { return this.request("/api/v1/jobs/" + encodeURIComponent(jobId)); }
+  cancelJob(jobId) { return this.request("/api/v1/jobs/" + encodeURIComponent(jobId), { method: "DELETE" }); }
+  downloadJob(jobId) {
+    return this.request("/api/v1/jobs/" + encodeURIComponent(jobId) + "/download", { binary: true });
+  }
+  research(query, maxResults = 10) {
+    return this.request("/api/v1/research/search", { method: "POST", body: { query, max_results: maxResults } });
+  }
+}

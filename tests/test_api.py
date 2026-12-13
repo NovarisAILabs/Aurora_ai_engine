@@ -12,6 +12,13 @@ import main  # noqa: E402
 client = TestClient(main.app)
 
 
+@pytest.fixture(autouse=True)
+def unlimited_test_rate_limits(monkeypatch):
+    from core.runtime import RateLimiter
+    monkeypatch.setattr(main, "LIMITER", RateLimiter(0))
+    monkeypatch.setattr(main, "TENANT_LIMITER", RateLimiter(0))
+
+
 def test_health_lists_engines():
     body = client.get("/health").json()
     assert "spreadsheet" in body["engines"]
@@ -67,9 +74,8 @@ def test_image_roundtrip_is_png_and_reports_provider(monkeypatch):
     for name in list(engine._providers):
         monkeypatch.setitem(engine._providers, name, lambda *a, **k: None)
     res = client.post("/api/v1/create", json={"engine_type": "image", "title": "amoeba", "data": {"prompt": "amoeba"}})
-    assert res.status_code == 200, res.text
-    assert res.content[:4] == b"\x89PNG"
-    assert res.headers["x-aurora-provider"] == "local-fallback"
+    assert res.status_code == 422, res.text
+    assert "No placeholder was created" in res.json()["detail"]
 
 
 def test_engine_errors_are_json_not_plain_text(monkeypatch):
@@ -201,3 +207,183 @@ def test_runtime_metrics_endpoint_exposes_bounded_aggregate_data():
     assert all(route.startswith("/") or route == "_other" for route in body["routes"])
     assert all(isinstance(item["requests"], int) for item in body["routes"].values())
     assert "query" not in response.text.lower()
+
+
+def test_capability_catalogue_exposes_all_fifteen_families():
+    response = client.get("/api/v1/capabilities")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["capability_count"] == 15
+    assert body["planned"] >= 1
+    items = {item["id"]: item for item in body["capabilities"]}
+    assert items["software"]["status"] == "available"
+    assert items["research"]["status"] == "partial"
+    assert "/api/v1/smart-create" in items["software"]["endpoints"]
+
+
+def test_math_summary_and_safe_formula_endpoints():
+    summary = client.post("/api/v1/math/summarize", json={"values": [2, 4, 6]})
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["mean"] == 4.0
+    formula = client.post("/api/v1/math/evaluate", json={"expression": "(12 + 8) / 4"})
+    assert formula.status_code == 200
+    assert formula.json()["value"] == 5.0
+    unsafe = client.post("/api/v1/math/evaluate", json={"expression": "__import__('os').system('echo bad')"})
+    assert unsafe.status_code == 422
+
+
+def test_release_version_is_current():
+    assert client.get("/health").json()["version"] == "1.6.0"
+
+
+def test_provider_registry_is_exposed_without_secrets(monkeypatch):
+    response = client.get("/api/v1/providers")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["secrets_exposed"] is False
+    assert isinstance(body["providers"], list)
+    assert "GROQ_API_KEY" not in response.text
+
+
+def test_tenant_keys_isolate_job_status(tmp_path, monkeypatch):
+    import hashlib
+    from core.jobs import JobStore
+
+    output = tmp_path / "tenant-output"
+    output.mkdir()
+    store = JobStore(tmp_path / "tenant-jobs.sqlite3", output)
+    job_id = store.create("tenant:alpha", {"mode": "smart"}, "Alpha job", "code")
+    monkeypatch.setattr(main, "JOB_STORE", store)
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setattr(main, "TENANT_KEY_HASHES", {
+        "alpha": hashlib.sha256(b"alpha-secret").hexdigest(),
+        "beta": hashlib.sha256(b"beta-secret").hexdigest(),
+    })
+    alpha = client.get(f"/api/v1/jobs/{job_id}", headers={"X-API-Key": "alpha-secret"})
+    beta = client.get(f"/api/v1/jobs/{job_id}", headers={"X-API-Key": "beta-secret"})
+    missing = client.get(f"/api/v1/jobs/{job_id}")
+    assert alpha.status_code == 200
+    assert alpha.json()["state"] == "queued"
+    assert beta.status_code == 404
+    assert missing.status_code == 401
+
+
+def test_async_job_submission_and_download(tmp_path, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from core.jobs import JobStore
+
+    output = tmp_path / "async-output"
+    output.mkdir()
+    store = JobStore(tmp_path / "async-jobs.sqlite3", output)
+    executor = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(main, "JOB_STORE", store)
+    monkeypatch.setattr(main, "JOB_EXECUTOR", executor)
+
+    def fake_worker(job_id):
+        payload = store.claim(job_id)
+        assert payload["engine_type"] == "code"
+        artifact = output / "portfolio.zip"
+        artifact.write_bytes(bytes([80, 75, 3, 4]) + b"valid-test-file")
+        store.complete(job_id, str(artifact), artifact.name, "application/zip", artifact.stat().st_size,
+                       "test-provider", "generated", 12)
+
+    monkeypatch.setattr(main, "_execute_async_job", fake_worker)
+    try:
+        submitted = client.post("/api/v1/jobs", json={
+            "engine_type": "code", "mode": "smart", "prompt": "Build a portfolio"
+        })
+        assert submitted.status_code == 202, submitted.text
+        job_id = submitted.json()["job_id"]
+        deadline = time.monotonic() + 3
+        status = client.get(f"/api/v1/jobs/{job_id}")
+        while status.status_code == 200 and status.json()["state"] in {"queued", "running"} and time.monotonic() < deadline:
+            time.sleep(0.01)
+            status = client.get(f"/api/v1/jobs/{job_id}")
+        assert status.status_code == 200
+        assert status.json()["state"] == "completed"
+        downloaded = client.get(f"/api/v1/jobs/{job_id}/download")
+        assert downloaded.status_code == 200
+        assert downloaded.content.startswith(bytes([80, 75, 3, 4]))
+        assert downloaded.headers["x-aurora-provider"] == "test-provider"
+    finally:
+        executor.shutdown(wait=True)
+
+
+def test_queued_job_can_be_cancelled_with_tenant_key(tmp_path, monkeypatch):
+    from core.jobs import JobStore
+
+    output = tmp_path / "cancel-output"
+    output.mkdir()
+    store = JobStore(tmp_path / "cancel-jobs.sqlite3", output)
+    job_id = store.create("legacy", {"mode": "smart"}, "Cancel me", "code")
+    monkeypatch.setattr(main, "JOB_STORE", store)
+    monkeypatch.setattr(main, "API_KEY", "test-secret")
+    monkeypatch.setattr(main, "TENANT_KEY_HASHES", {})
+    response = client.delete(f"/api/v1/jobs/{job_id}", headers={"X-API-Key": "test-secret"})
+    assert response.status_code == 202
+    assert response.json()["state"] == "cancelled"
+
+
+def test_engine_catalogue_exposes_all_seven_specialists():
+    response = client.get("/api/v1/engines")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body["engines"]) == set(main.ENGINE_SPECS)
+    assert all(item["status"] in {"available", "unavailable"} for item in body["engines"].values())
+
+
+def test_research_endpoint_fails_clearly_when_no_search_provider_is_configured(monkeypatch):
+    for name in ("TAVILY_API_KEY", "BRAVE_SEARCH_API_KEY", "SERPAPI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    response = client.post("/api/v1/research/search", json={"query": "AURORA engine", "max_results": 5})
+    assert response.status_code == 503
+    assert "No web research provider is configured" in response.json()["detail"]
+
+
+def test_research_pack_integrates_document_presentation_and_spreadsheet_engines(monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    monkeypatch.setattr(main, "research_search", lambda query, maximum: {
+        "query": query,
+        "generated_at": "2026-12-13T12:00:00+00:00",
+        "providers_succeeded": ["brave", "tavily"],
+        "sources": [
+            {"title": "Primary source", "url": "https://example.org/primary",
+             "snippet": "An overview from the primary source.", "published_at": "2026-12-01",
+             "providers": ["brave", "tavily"]},
+            {"title": "Second source", "url": "https://example.net/second",
+             "snippet": "A separate supporting source.", "published_at": None,
+             "providers": ["tavily"]},
+        ],
+    })
+    response = client.post("/api/v1/research/pack", json={
+        "query": "AURORA creation platform",
+        "max_results": 5,
+        "document_format": "pdf",
+        "include_presentation": True,
+        "include_spreadsheet": True,
+    })
+    assert response.status_code == 200, response.text
+    assert response.headers["x-aurora-engine"] == "workflow"
+    assert response.headers["x-aurora-research-source-count"] == "2"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.testzip() is None
+        manifest = json.loads(archive.read("manifest.json"))
+        assert [item["engine"] for item in manifest["artifacts"]] == [
+            "document", "presentation", "spreadsheet"
+        ]
+        assert any(name.endswith(".pdf") for name in archive.namelist())
+        assert any(name.endswith(".pptx") for name in archive.namelist())
+        assert any(name.endswith(".xlsx") for name in archive.namelist())
+
+
+def test_research_pack_returns_no_sources_error(monkeypatch):
+    monkeypatch.setattr(main, "research_search", lambda query, maximum: {
+        "query": query, "generated_at": "now", "providers_succeeded": ["brave"], "sources": []
+    })
+    response = client.post("/api/v1/research/pack", json={"query": "No results"})
+    assert response.status_code == 404
+    assert "no usable sources" in response.json()["detail"].lower()

@@ -1,0 +1,122 @@
+"""Small Python client for the standalone AURORA Creation Engine HTTP API."""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from email.message import Message
+from typing import Any
+from urllib.parse import urljoin
+
+import requests
+
+
+class AuroraAPIError(RuntimeError):
+    def __init__(self, status_code: int, message: str, request_id: str | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.request_id = request_id
+
+
+@dataclass
+class Artifact:
+    content: bytes
+    filename: str
+    media_type: str
+    headers: dict[str, str]
+
+
+class AuroraClient:
+    def __init__(self, base_url: str, api_key: str | None = None, timeout: float = 120.0,
+                 session: requests.Session | None = None):
+        self.base_url = base_url.rstrip("/") + "/"
+        self.timeout = timeout
+        self.session = session or requests.Session()
+        self._owns_session = session is None
+        self.headers = {"X-API-Key": api_key} if api_key else {}
+
+    def close(self) -> None:
+        if self._owns_session:
+            self.session.close()
+
+    def __enter__(self) -> "AuroraClient":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
+    def _url(self, path: str) -> str:
+        return urljoin(self.base_url, path.lstrip("/"))
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        headers = {**self.headers, **kwargs.pop("headers", {})}
+        response = self.session.request(
+            method, self._url(path), headers=headers, timeout=kwargs.pop("timeout", self.timeout), **kwargs
+        )
+        if not response.ok:
+            try:
+                body = response.json()
+                message = str(body.get("detail") or body.get("message") or response.reason)
+            except (ValueError, AttributeError):
+                message = response.reason or "AURORA request failed"
+            raise AuroraAPIError(response.status_code, message, response.headers.get("X-Request-ID"))
+        return response
+
+    @staticmethod
+    def _artifact(response: requests.Response) -> Artifact:
+        message = Message()
+        message["Content-Disposition"] = response.headers.get("Content-Disposition", "")
+        filename = message.get_filename() or "aurora-artifact"
+        return Artifact(
+            content=response.content,
+            filename=filename,
+            media_type=response.headers.get("Content-Type", "application/octet-stream"),
+            headers={key: value for key, value in response.headers.items() if key.lower().startswith("x-aurora-") or key.lower() == "x-request-id"},
+        )
+
+    def capabilities(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/capabilities").json()
+
+    def engines(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/engines").json()
+
+    def providers(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/providers").json()
+
+    def usage(self) -> dict[str, Any]:
+        return self._request("GET", "/api/v1/usage").json()
+
+    def create(self, payload: dict[str, Any]) -> Artifact:
+        return self._artifact(self._request("POST", "/api/v1/create", json=payload))
+
+    def smart_create(self, engine_type: str, prompt: str, **options: Any) -> Artifact:
+        payload = {"engine_type": engine_type, "prompt": prompt, **options}
+        return self._artifact(self._request("POST", "/api/v1/smart-create", json=payload))
+
+    def submit_job(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/jobs", json=payload).json()
+
+    def get_job(self, job_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/api/v1/jobs/{job_id}").json()
+
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        return self._request("DELETE", f"/api/v1/jobs/{job_id}").json()
+
+    def download_job(self, job_id: str) -> Artifact:
+        return self._artifact(self._request("GET", f"/api/v1/jobs/{job_id}/download"))
+
+    def research(self, query: str, max_results: int = 10) -> dict[str, Any]:
+        return self._request(
+            "POST", "/api/v1/research/search",
+            json={"query": query, "max_results": max_results},
+        ).json()
+
+    def wait_for_job(self, job_id: str, timeout: float = 600.0, poll_interval: float = 1.0) -> Artifact:
+        deadline = time.monotonic() + max(1.0, timeout)
+        while time.monotonic() < deadline:
+            status = self.get_job(job_id)
+            if status["state"] == "completed":
+                return self.download_job(job_id)
+            if status["state"] in {"failed", "cancelled"}:
+                raise AuroraAPIError(500, status.get("error") or f"Job ended as {status['state']}")
+            time.sleep(max(0.2, poll_interval))
+        raise TimeoutError(f"AURORA job {job_id} did not finish before the client timeout.")

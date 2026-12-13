@@ -80,3 +80,50 @@ class WorkflowCreationRequest(BaseModel):
         if size > 1_800_000:
             raise ValueError("Workflow payload exceeds the 1.8 MB limit.")
         return self
+
+
+class AsyncCreationRequest(BaseModel):
+    """Submit a single smart/structured artifact or a bounded multi-engine workflow."""
+
+    job_type: Literal["artifact", "workflow"] = "artifact"
+    mode: Literal["smart", "structured"] = "smart"
+    engine_type: Optional[EngineType] = None
+    title: str = Field(default="AURORA creation job", min_length=1, max_length=200)
+    prompt: Optional[str] = Field(default=None, max_length=2000)
+    data: Dict[str, Any] = Field(default_factory=dict)
+    theme: Optional[Dict[str, Any]] = None
+    allow_paid_inference: bool = False
+    require_ai_video: bool = False
+    tasks: Optional[List[WorkflowTask]] = None
+
+    @model_validator(mode="after")
+    def validate_job_shape(self):
+        if self.job_type == "workflow":
+            if not self.tasks or not 1 <= len(self.tasks) <= 6:
+                raise ValueError("Workflow jobs require between 1 and 6 tasks.")
+        else:
+            if not self.engine_type:
+                raise ValueError("Artifact jobs require engine_type.")
+            if self.mode == "smart" and not (self.prompt or "").strip():
+                raise ValueError("Smart artifact jobs require a prompt.")
+            if self.mode == "structured" and not self.data:
+                raise ValueError("Structured artifact jobs require data.")
+        size = len(json.dumps(self.model_dump(mode="json"), ensure_ascii=False).encode("utf-8"))
+        if size > 1_800_000:
+            raise ValueError("Job payload exceeds the 1.8 MB limit.")
+        return self
+
+
+class ResearchSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    max_results: int = Field(default=10, ge=1, le=20)
+
+
+class ResearchPackRequest(BaseModel):
+    """Build a source-grounded report, slide deck and workbook from one search."""
+
+    query: str = Field(min_length=1, max_length=500)
+    max_results: int = Field(default=8, ge=1, le=10)
+    document_format: Literal["docx", "pdf"] = "pdf"
+    include_presentation: bool = True
+    include_spreadsheet: bool = True

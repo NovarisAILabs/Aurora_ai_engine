@@ -91,8 +91,13 @@ class ImageEngine:
             raw = None
 
         if raw is None:
-            log.warning("All image providers failed; rendering local placeholder")
-            raw, provider = self._render_local_fallback(title, prompt, width, height), "local-fallback"
+            # A labelled placeholder is not an AI-generated image. Fail honestly
+            # so the API/UI cannot mistake a decorative fallback for the requested asset.
+            self._local.provider = "unavailable"
+            raise ValidationError(
+                "AI image generation is unavailable: every configured image provider failed. "
+                "No placeholder was created or returned as the requested image."
+            )
         self._local.provider = provider
 
         fd, name = tempfile.mkstemp(suffix=self.extension, prefix="aurora_img_")

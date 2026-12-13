@@ -11,6 +11,7 @@ import os
 import requests
 
 from core.blueprint_validator import blueprint_issue
+from core.router import route_creation
 
 logger = logging.getLogger("aurora.ai_planner")
 
@@ -21,9 +22,10 @@ SYSTEM_INSTRUCTIONS = {
         "Generate realistic, accurate rows and numbers matching the user request."
     ),
     "presentation": (
-        'Return ONLY valid JSON: {"title": "...", "data": {"subtitle": "...", '
-        '"slides": [{"title": "...", "bullets": ["point 1", "point 2", "point 3"], "notes": "..."}]}}. '
-        "Generate 4 to 6 detailed slides."
+        'Return ONLY valid JSON: {"title": "...", "data": {"subtitle": "...", "transition": "fade", '
+        '"slides": [{"title": "...", "bullets": ["point 1", "point 2", "point 3"], "notes": "...", '
+        '"images": [{"prompt": "specific visual asset description", "caption": "short caption"}]}]}}. '
+        "Generate 4 to 8 detailed slides. If the user requests pictures or visuals, include one or two specific image prompts on relevant slides. Never invent product facts."
     ),
     "document": (
         'Return ONLY valid JSON: {"title": "...", "data": {"subtitle": "...", '
@@ -200,11 +202,23 @@ def plan_blueprint(engine_type: str, user_prompt: str) -> dict | None:
         parsed["title"] = str(parsed.get("title") or user_prompt[:120])[:200]
         return parsed
 
-    if engine_type == "code":
-        logger.warning("Hosted planners unavailable; using deterministic local code starter")
+    # Keep creation usable during provider outages with an engine-valid,
+    # deterministic local blueprint. The provider is disclosed as local-router.
+    # Preserve the richer domain-specific school starter while the generic
+    # router handles the remaining code requests.
+    if engine_type == "code" and any(word in user_prompt.lower() for word in ("school", "student", "teacher", "attendance", "grade")):
         return _local_code_blueprint(user_prompt)
 
-    logger.error("All AI providers failed validation for engine_type=%r", engine_type)
+    fallback = route_creation(engine_type, user_prompt)
+    if fallback is not None:
+        issue = blueprint_issue(engine_type, fallback.get("data"))
+        if issue:
+            logger.error("Local router returned invalid %s blueprint: %s", engine_type, issue)
+            return None
+        logger.warning("Hosted planners unavailable; using local router for %s", engine_type)
+        return fallback
+
+    logger.error("All planners failed and no local route exists for engine_type=%r", engine_type)
     return None
 
 

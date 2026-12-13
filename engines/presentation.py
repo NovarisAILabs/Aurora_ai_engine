@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Inches, Pt
+from pptx.oxml.xmlchemy import OxmlElement
 
 from core.math_engine import MathEngine
 from core.validator import ValidationError, Validator
@@ -39,6 +40,8 @@ class PresentationEngine:
         if stats["count"] > 0:
             self._stats_slide(prs, stats, palette)
 
+        self._apply_transitions(prs, data.get("transition", "fade"))
+
         path = Validator.temp_path(self.extension)
         try:
             prs.save(path)
@@ -47,6 +50,22 @@ class PresentationEngine:
         except Exception:
             Validator.clean_temp_files(path)
             raise
+
+    @staticmethod
+    def _apply_transitions(prs: Presentation, requested: Any) -> None:
+        """Write supported native PowerPoint slide transitions into the OOXML package."""
+        kind = str(requested or "fade").strip().lower()
+        if kind in {"", "none", "off"}:
+            return
+        if kind not in {"fade", "push", "wipe"}:
+            kind = "fade"
+        for slide in prs.slides:
+            transition = OxmlElement("p:transition")
+            transition.set("spd", "med")
+            transition.set("advClick", "1")
+            transition.append(OxmlElement(f"p:{kind}"))
+            # p:transition follows p:cSld and p:clrMapOvr in the slide schema.
+            slide._element.insert(2, transition)
 
     def _title_slide(self, prs: Presentation, title: str, subtitle: str, palette: Dict[str, str]) -> None:
         slide = prs.slides.add_slide(prs.slide_layouts[0])
