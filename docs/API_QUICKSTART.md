@@ -150,9 +150,9 @@ Both clients expose structured creation, smart creation, job submission/status/c
 
 `POST /api/v1/translate` accepts `{"text":"Good morning","source_language":"auto","target_language":"fr"}`. The source language is detected locally, then the configured DeepL, Google Cloud Translation or LibreTranslate providers are tried. `GET /api/v1/translate/languages` returns the union of supported target languages reported by the configured providers. Language coverage differs by provider and pair; this is not a promise that every language pair is supported.
 
-`POST /api/v1/translate/detect` identifies the likely source language without requiring a translation API key. `POST /api/v1/translate/batch` accepts up to 50 text segments.
+`POST /api/v1/translate/detect` identifies the likely source language without requiring a translation API key. `POST /api/v1/translate/batch` accepts up to 50 text segments. `POST /api/v1/translate/document` turns translated text into a DOCX or PDF file and can optionally include the original text.
 
-Configure `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, or `LIBRETRANSLATE_URL` (and optional `LIBRETRANSLATE_API_KEY`). Text is sent only to providers the operator explicitly configures.
+Configure `DEEPL_API_KEY`, `GOOGLE_TRANSLATE_API_KEY`, `LIBRETRANSLATE_URL` (and optional `LIBRETRANSLATE_API_KEY`), or `AZURE_TRANSLATOR_KEY` (optionally `AZURE_TRANSLATOR_REGION`). Text is sent only to providers the operator explicitly configures.
 
 ## Additional service endpoints
 
