@@ -324,6 +324,7 @@ def workflow_create(req: WorkflowCreationRequest, _: None = Depends(guard)) -> F
     """
     bundle_path: Path | None = None
     staged_artifacts: list[Path] = []
+    total_artifact_bytes = 0
     manifest: dict[str, Any] = {
         "workflow": "aurora-multi-artifact-v1",
         "title": req.title,
@@ -346,6 +347,11 @@ def workflow_create(req: WorkflowCreationRequest, _: None = Depends(guard)) -> F
                 suffix = artifact_path.suffix or ".bin"
                 archive_name = f"{index:02d}_{make_slug(task.title)}{suffix}"
                 size = artifact_path.stat().st_size
+                if size > 50_000_000:
+                    raise HTTPException(status_code=413, detail=f"Workflow artifact {index} exceeds the 50 MB per-file limit.")
+                total_artifact_bytes += size
+                if total_artifact_bytes > 100_000_000:
+                    raise HTTPException(status_code=413, detail="Workflow outputs exceed the 100 MB total bundle limit.")
                 archive.write(artifact_path, archive_name)
                 manifest["artifacts"].append({
                     "index": index,
