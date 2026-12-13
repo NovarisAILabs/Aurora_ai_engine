@@ -1,0 +1,88 @@
+"""Regression tests for the unified Hugging Face image/video provider adapters."""
+import sys
+from types import SimpleNamespace
+
+from PIL import Image
+
+from engines.image import ImageEngine
+from engines.video import VideoEngine
+
+
+def test_hf_image_provider_requires_both_approvals(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "test-token")
+    monkeypatch.delenv("AURORA_ALLOW_PAID_INFERENCE", raising=False)
+    engine = ImageEngine()
+    engine._local.allow_paid_inference = True
+    assert engine._fetch_hf_providers("test prompt", 512, 512, 42) is None
+
+    monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
+    engine._local.allow_paid_inference = False
+    assert engine._fetch_hf_providers("test prompt", 512, 512, 42) is None
+
+
+def test_hf_image_provider_uses_unified_router(monkeypatch):
+    calls = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            calls["client"] = kwargs
+
+        def text_to_image(self, prompt, **kwargs):
+            calls["prompt"] = prompt
+            calls["params"] = kwargs
+            return Image.new("RGB", (64, 64), "blue")
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(InferenceClient=FakeClient))
+    monkeypatch.setenv("HF_TOKEN", "test-token")
+    monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
+    engine = ImageEngine()
+    engine._local.allow_paid_inference = True
+
+    result = engine._fetch_hf_providers("blue planet", 512, 512, 7)
+    assert result and result.startswith(b"\x89PNG\r\n\x1a\n")
+    assert calls["client"]["provider"] == "auto"
+    assert calls["params"]["model"] == "black-forest-labs/FLUX.1-schnell"
+    assert calls["params"]["seed"] == 7
+
+
+def test_hf_video_provider_requires_both_approvals(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "test-token")
+    monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
+    engine = VideoEngine()
+    assert engine._build_hf_video("sample", {"allow_paid_inference": False}) is None
+
+
+def test_hf_video_provider_returns_validated_mp4(monkeypatch):
+    calls = {}
+    media = b"\x00\x00\x00\x18ftyp" + (b"m" * 6000)
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            calls["client"] = kwargs
+
+        def text_to_video(self, prompt, **kwargs):
+            calls["prompt"] = prompt
+            calls["params"] = kwargs
+            return media
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(InferenceClient=FakeClient))
+    monkeypatch.setenv("HF_TOKEN", "test-token")
+    monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
+    engine = VideoEngine()
+
+    output = engine._build_hf_video("sunset", {"allow_paid_inference": True})
+    assert output is not None
+    try:
+        assert output.suffix == ".mp4"
+        assert output.stat().st_size == len(media)
+        assert calls["client"]["provider"] == "auto"
+        assert calls["params"]["model"] == "Wan-AI/Wan2.2-TI2V-5B"
+    finally:
+        output.unlink(missing_ok=True)
+
+
+def test_pollinations_video_requires_explicit_paid_approval(monkeypatch):
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "test-token")
+    monkeypatch.delenv("AURORA_ALLOW_PAID_INFERENCE", raising=False)
+    engine = VideoEngine()
+    assert engine._build_pollinations_video("sample", {"allow_paid_inference": True}) is None
