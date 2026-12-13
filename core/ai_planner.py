@@ -69,7 +69,11 @@ def plan_blueprint(engine_type: str, user_prompt: str) -> dict | None:
         ("pollinations", _call_pollinations_text),
     )
     for provider_name, call_provider in provider_calls:
-        raw = call_provider(sys_prompt, user_prompt)
+        try:
+            raw = call_provider(sys_prompt, user_prompt)
+        except Exception as exc:  # noqa: BLE001 - one provider must not block the others
+            logger.warning("%s provider failed unexpectedly: %s", provider_name, type(exc).__name__)
+            continue
         if not raw:
             continue
         parsed = _parse_json(raw)
@@ -99,7 +103,8 @@ def _parse_json(raw: str) -> dict | None:
         start, end = cleaned.find("{"), cleaned.rfind("}")
         if start != -1 and end != -1:
             cleaned = cleaned[start : end + 1]
-        parsed = json.loads(cleaned)\n        return parsed if isinstance(parsed, dict) else None
+        parsed = json.loads(cleaned)
+        return parsed if isinstance(parsed, dict) else None
     except Exception as exc:
         logger.warning("JSON parse error: %s", exc)
         return None
