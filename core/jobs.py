@@ -140,6 +140,23 @@ class JobStore:
                 (time.time(), str(error)[:500], job_id),
             )
 
+    def fail_queued(self, job_id: str, error: str) -> None:
+        with self._connection() as db:
+            db.execute(
+                "UPDATE creation_jobs SET state='failed', updated_at=?, error=? WHERE job_id=? AND state='queued'",
+                (time.time(), str(error)[:500], job_id),
+            )
+
+    def cancel(self, owner_id: str, job_id: str) -> bool:
+        owner = self._owner_digest(owner_id)
+        with self._connection() as db:
+            cursor = db.execute(
+                """UPDATE creation_jobs SET state='cancelled', updated_at=?
+                   WHERE job_id=? AND owner_digest=? AND state='queued'""",
+                (time.time(), job_id, owner),
+            )
+        return cursor.rowcount == 1
+
     def fail_interrupted(self) -> int:
         """Mark jobs interrupted by a prior process shutdown; never pretend they resumed."""
         now = time.time()
