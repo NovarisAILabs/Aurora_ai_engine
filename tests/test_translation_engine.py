@@ -11,6 +11,7 @@ def test_auto_detection_identifies_spanish():
 
 
 def test_translate_uses_configured_provider_and_auto_detection(monkeypatch):
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
     monkeypatch.setenv("GOOGLE_TRANSLATE_API_KEY", "test-key")
     monkeypatch.delenv("DEEPL_API_KEY", raising=False)
     monkeypatch.delenv("LIBRETRANSLATE_URL", raising=False)
@@ -26,6 +27,7 @@ def test_translate_uses_configured_provider_and_auto_detection(monkeypatch):
 
 
 def test_translate_falls_back_to_next_configured_provider(monkeypatch):
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
     monkeypatch.setenv("DEEPL_API_KEY", "bad-key")
     monkeypatch.setenv("GOOGLE_TRANSLATE_API_KEY", "good-key")
     monkeypatch.delenv("LIBRETRANSLATE_URL", raising=False)
@@ -49,6 +51,7 @@ def test_translation_rejects_invalid_language_code():
 
 
 def test_language_catalogue_merges_provider_coverage(monkeypatch):
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
     monkeypatch.setenv("GOOGLE_TRANSLATE_API_KEY", "test-key")
     monkeypatch.setenv("LIBRETRANSLATE_URL", "https://translate.example")
     monkeypatch.delenv("DEEPL_API_KEY", raising=False)
