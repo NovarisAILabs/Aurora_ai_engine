@@ -20,6 +20,40 @@ def test_hf_image_provider_requires_both_approvals(monkeypatch):
     assert engine._fetch_hf_providers("test prompt", 512, 512, 42) is None
 
 
+def test_hf_image_provider_prefers_hf_token2(monkeypatch):
+    calls = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(InferenceClient=FakeClient))
+    monkeypatch.setenv("HF_TOKEN", "read-only-token")
+    monkeypatch.setenv("HF_TOKEN2", "inference-token")
+    monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
+    engine = ImageEngine()
+    engine._local.allow_paid_inference = True
+    engine._fetch_hf_providers("test", 512, 512, 1)
+    assert calls["api_key"] == "inference-token"
+
+
+def test_hf_image_provider_falls_back_to_hf_token(monkeypatch):
+    calls = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(InferenceClient=FakeClient))
+    monkeypatch.delenv("HF_TOKEN2", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "legacy-token")
+    monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
+    engine = ImageEngine()
+    engine._local.allow_paid_inference = True
+    engine._fetch_hf_providers("test", 512, 512, 1)
+    assert calls["api_key"] == "legacy-token"
+
+
 def test_hf_image_provider_uses_unified_router(monkeypatch):
     calls = {}
 
@@ -50,6 +84,31 @@ def test_hf_video_provider_requires_both_approvals(monkeypatch):
     monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
     engine = VideoEngine()
     assert engine._build_hf_video("sample", {"allow_paid_inference": False}) is None
+
+
+def test_hf_video_provider_prefers_hf_token2(monkeypatch):
+    calls = {}
+    media = b"\\x00\\x00\\x00\\x18ftyp" + (b"m" * 6000)
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+        def text_to_video(self, prompt, **kwargs):
+            return media
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(InferenceClient=FakeClient))
+    monkeypatch.setenv("HF_TOKEN", "read-only-token")
+    monkeypatch.setenv("HF_TOKEN2", "inference-token")
+    monkeypatch.setenv("AURORA_ALLOW_PAID_INFERENCE", "true")
+    engine = VideoEngine()
+    output = engine._build_hf_video("test", {"allow_paid_inference": True})
+    try:
+        assert output is not None
+        assert calls["api_key"] == "inference-token"
+    finally:
+        if output:
+            output.unlink(missing_ok=True)
 
 
 def test_hf_video_provider_returns_validated_mp4(monkeypatch):
