@@ -193,9 +193,15 @@ def main() -> int:
         return 2
 
     print(f"AURORA {health.get('version', 'unknown')} — {health.get('status', 'unknown')}")
-    print("Registered engines:", ", ".join(health.get("engines", [])))
-    if health.get("unavailable"):
-        print("Unavailable engines:", json.dumps(health["unavailable"], ensure_ascii=False))
+    registered = set(health.get("engines", []))
+    required = {"code", "design", "document", "image", "presentation", "spreadsheet", "video"}
+    missing = sorted(required - registered)
+    print("Registered engines:", ", ".join(sorted(registered)))
+    if health.get("unavailable") or missing or health.get("status") != "ok":
+        if missing:
+            print("Missing engines:", ", ".join(missing), file=sys.stderr)
+        if health.get("unavailable"):
+            print("Unavailable engines:", json.dumps(health["unavailable"], ensure_ascii=False), file=sys.stderr)
         return 2
 
     failures = 0
