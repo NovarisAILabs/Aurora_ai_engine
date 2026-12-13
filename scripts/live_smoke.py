@@ -35,7 +35,7 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
                 "bullets": ["DOCX structure", "Text content", "Download response"],
             }],
         },
-        "zip",
+        "docx",
     ),
     (
         "spreadsheet",
@@ -49,7 +49,7 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
             "value_key": "value",
             "chart": {"type": "bar", "title": "Smoke test", "labels": ["Alpha", "Beta"], "series": [12, 18]},
         },
-        "zip",
+        "xlsx",
     ),
     (
         "presentation",
@@ -61,7 +61,7 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
                 "bullets": ["PPTX package", "Slide content", "Download response"],
             }],
         },
-        "zip",
+        "pptx",
     ),
     (
         "design",
@@ -120,23 +120,47 @@ SIGNATURES = {
     "mp4": lambda body: len(body) >= 12 and body[4:8] == b"ftyp",
     "zip": lambda body: body.startswith(b"PK\x03\x04"),
 }
+OFFICE_PACKAGE_ENTRIES = {
+    "docx": {"[Content_Types].xml", "word/document.xml"},
+    "xlsx": {"[Content_Types].xml", "xl/workbook.xml", "xl/worksheets/sheet1.xml"},
+    "pptx": {"[Content_Types].xml", "ppt/presentation.xml", "ppt/slides/slide1.xml"},
+}
 
 
 def validate_artifact(kind: str, body: bytes) -> None:
-    # Small source-only ZIPs can be perfectly valid; the API's ZIP boundary
-    # uses a 64-byte minimum. Keep larger minimums for rendered media.
+    # Office files are ZIP containers, but a ZIP signature alone does not
+    # prove that the expected document/workbook/presentation was generated.
     minimum_size = 64 if kind == "zip" else 512
     if len(body) < minimum_size:
         raise ValueError(f"Artifact too small ({len(body)} bytes; minimum {minimum_size}).")
-    if not SIGNATURES[kind](body):
+    if kind in OFFICE_PACKAGE_ENTRIES or kind == "zip":
+        if not SIGNATURES["zip"](body):
+            raise ValueError(f"Artifact does not have a valid {kind.upper()} package signature.")
+        try:
+            with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                bad_member = archive.testzip()
+                if bad_member:
+                    raise ValueError(f"ZIP integrity check failed at {bad_member}.")
+                names = set(archive.namelist())
+                if not names:
+                    raise ValueError("ZIP artifact contains no files.")
+                required = OFFICE_PACKAGE_ENTRIES.get(kind, set())
+                missing = sorted(required - names)
+                if missing:
+                    raise ValueError(f"{kind.upper()} package is missing required entries: {', '.join(missing)}.")
+                if kind in OFFICE_PACKAGE_ENTRIES:
+                    import xml.etree.ElementTree as ET
+                    for entry in required:
+                        try:
+                            ET.fromstring(archive.read(entry))
+                        except (ET.ParseError, KeyError) as exc:
+                            raise ValueError(f"{kind.upper()} package contains invalid XML at {entry}.") from exc
+        except zipfile.BadZipFile as exc:
+            raise ValueError("Artifact is not a readable ZIP package.") from exc
+    elif kind in SIGNATURES and not SIGNATURES[kind](body):
         raise ValueError(f"Artifact does not have a valid {kind.upper()} signature.")
-    if kind == "zip":
-        with zipfile.ZipFile(io.BytesIO(body)) as archive:
-            bad_member = archive.testzip()
-            if bad_member:
-                raise ValueError(f"ZIP integrity check failed at {bad_member}.")
-            if not archive.namelist():
-                raise ValueError("ZIP artifact contains no files.")
+    elif kind not in SIGNATURES:
+        raise ValueError(f"Unsupported artifact validation kind: {kind}.")
     if kind == "mp4" and len(body) < 5_000:
         raise ValueError(f"MP4 artifact is unexpectedly small ({len(body)} bytes).")
 
