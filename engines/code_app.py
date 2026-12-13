@@ -32,7 +32,7 @@ class CodeAppEngine:
         if (not path.parts or str(path) == "." or path.is_absolute() or any(part in ("", ".", "..") for part in path.parts)
                 or re.match(r"^[A-Za-z]:", value) or len(value) > CodeAppEngine.MAX_PATH_CHARS):
             raise ValidationError(f"Unsafe project path: {value[:80]}")
-        if any(part.startswith(".") and part in {".git", ".ssh", ".aws"} for part in path.parts):
+        if any(part in {".git", ".ssh", ".aws", ".env"} for part in path.parts):
             raise ValidationError("Generated project may not write into sensitive metadata folders.")
         return str(path)
 
