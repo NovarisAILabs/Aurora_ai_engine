@@ -28,7 +28,7 @@ class DesignEngine:
         palette = {**THEME_DEFAULT, **(theme or {})}
         kind = str(data.get("kind", "chart")).lower()
 
-        if kind == "banner":
+        if kind in {"banner", "poster"}:
             labels, series = [], []
             summary = {"count": 0, "sum": 0, "mean": 0}
         else:
@@ -62,7 +62,7 @@ class DesignEngine:
         if kind in ("chart", "bar", "line", "pie"):
             self._draw_chart(draw, kind if kind in ("bar", "line", "pie") else "bar",
                              labels, series, width, height, palette)
-        elif kind == "banner":
+        elif kind in {"banner", "poster"}:
             self._draw_banner_body(draw, str(data.get("message", "")), width, height, palette)
         else:
             raise ValidationError(f"Unknown design kind: {kind}")
