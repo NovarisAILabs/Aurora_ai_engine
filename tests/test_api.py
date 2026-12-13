@@ -106,7 +106,7 @@ def test_smart_create_video_uses_direct_prompt_when_planner_unavailable(monkeypa
     monkeypatch.setattr(
         main,
         "_render_artifact",
-        lambda engine, title, data, theme: JSONResponse({
+        lambda engine, title, data, theme, allow_paid_inference=False: JSONResponse({
             "engine": engine, "title": title, "prompt": data.get("prompt")
         }),
     )
@@ -120,3 +120,48 @@ def test_smart_create_video_uses_direct_prompt_when_planner_unavailable(monkeypa
         "title": "A cinematic sunrise over the ocean",
         "prompt": "A cinematic sunrise over the ocean",
     }
+
+
+
+def test_multi_artifact_workflow_returns_bundle_and_manifest(tmp_path, monkeypatch):
+    import json
+    import zipfile
+    from fastapi.responses import FileResponse
+
+    generated = []
+
+    def fake_render(engine_type, title, data, theme, allow_paid_inference=False):
+        path = tmp_path / f"{title.replace(' ', '_')}.png"
+        path.write_bytes(bytes([137, 80, 78, 71, 13, 10, 26, 10]) + b"x" * 600)
+        generated.append(path)
+        return FileResponse(path=str(path), filename=path.name)
+
+    monkeypatch.setattr(main, "_render_artifact", fake_render)
+    response = client.post("/api/v1/workflow-create", json={
+        "title": "AURORA test bundle",
+        "tasks": [
+            {"engine_type": "design", "title": "Welcome banner", "data": {"kind": "banner", "message": "Hello"}},
+            {"engine_type": "image", "title": "Hero visual", "data": {"prompt": "Geometric landscape"}},
+        ],
+    })
+    assert response.status_code == 200, response.text
+    assert response.headers["x-aurora-engine"] == "workflow"
+    assert response.headers["x-aurora-artifact-count"] == "2"
+    with zipfile.ZipFile(__import__("io").BytesIO(response.content)) as archive:
+        assert archive.testzip() is None
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["status"] == "completed"
+        assert [item["engine"] for item in manifest["artifacts"]] == ["design", "image"]
+        assert len([name for name in archive.namelist() if name.endswith(".png")]) == 2
+    assert all(not path.exists() for path in generated)
+
+
+def test_multi_artifact_workflow_rejects_more_than_six_tasks():
+    response = client.post("/api/v1/workflow-create", json={
+        "title": "Too many tasks",
+        "tasks": [
+            {"engine_type": "design", "title": f"Task {index}", "data": {"kind": "banner"}}
+            for index in range(7)
+        ],
+    })
+    assert response.status_code == 422

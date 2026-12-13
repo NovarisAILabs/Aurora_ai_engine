@@ -10,7 +10,7 @@ from engines.code_app import CodeAppEngine
 
 def test_planner_fails_over_after_malformed_provider(monkeypatch):
     monkeypatch.setattr(ai_planner, "_call_groq", lambda *args: "not json")
-    monkeypatch.setattr(ai_planner, "_call_gemini", lambda *args: '{"title":"Valid","data":{"rows":[]}}')
+    monkeypatch.setattr(ai_planner, "_call_gemini", lambda *args: '{"title":"Valid","data":{"rows":[{"category":"A","value":1}]}}')
     monkeypatch.setattr(ai_planner, "_call_pollinations_text", lambda *args: None)
     result = ai_planner.plan_blueprint("spreadsheet", "make a sheet")
     assert result["title"] == "Valid"

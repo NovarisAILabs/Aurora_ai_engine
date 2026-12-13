@@ -55,3 +55,28 @@ class CreationMetadata(BaseModel):
     validation_passed: bool = True
     file_size_bytes: int = 0
     duration_ms: int = 0
+
+
+
+class WorkflowTask(BaseModel):
+    """One bounded task in a multi-artifact creation workflow."""
+
+    engine_type: EngineType
+    title: str = Field(min_length=1, max_length=200)
+    data: Dict[str, Any] = Field(default_factory=dict)
+    theme: Optional[Dict[str, Any]] = None
+    allow_paid_inference: bool = False
+
+
+class WorkflowCreationRequest(BaseModel):
+    """A small sequential workflow that returns all artifacts in one ZIP."""
+
+    title: str = Field(default="AURORA creation bundle", min_length=1, max_length=200)
+    tasks: List[WorkflowTask] = Field(min_length=1, max_length=6)
+
+    @model_validator(mode="after")
+    def enforce_workflow_limits(self):
+        size = len(json.dumps(self.model_dump(mode="json"), ensure_ascii=False).encode("utf-8"))
+        if size > 1_800_000:
+            raise ValueError("Workflow payload exceeds the 1.8 MB limit.")
+        return self
