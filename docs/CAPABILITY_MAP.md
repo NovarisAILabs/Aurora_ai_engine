@@ -7,18 +7,19 @@ This map describes the current platform contract. Capability families are not al
 | Research and discovery | Partial | Multi-provider source discovery; requires Tavily, Brave Search or SerpAPI configuration; no automatic fact-checking |
 | Software and development | Available | Code project packaging and smart-create |
 | Data and mathematics | Available | Shared spreadsheet/design engines and safe math endpoints |
-| Agents and automation | Partial | Tenant-scoped async jobs and multi-engine artifact workflows; no general autonomous agent or scheduler |
+| Agents and automation | Partial | Tenant-scoped async jobs, bounded workflows and approval-aware internal task planning; no general autonomous agent or scheduler |
 | Documents and knowledge | Available | DOCX/PDF generation and media embedding |
 | Productivity and office | Available | Documents, spreadsheets, presentations, bounded workflows and async job execution |
 | Design and creativity | Available | PNG banners, posters and charts |
 | Image intelligence | Partial | Provider-backed generation and media-reference workflows |
 | Video intelligence | Partial | Local motion/slideshow renderer; hosted AI video is provider-dependent |
-| Audio and speech | Partial | Narration in supported video workflows; no standalone audio API |
+| Audio and speech | Partial | Standalone MP3 speech synthesis and approval-gated audio transcription |
 | Multimodal intelligence | Partial | Image/video upload and inspection paths |
-| Communication and support | Planned | No production support-agent runtime |
+| Communication and support | Partial | Retrieval-only answers from caller-supplied support knowledge; no persistent chatbot or ticketing connector |
 | API and integration | Available | HTTP API, OpenAPI, tenant-key support, provider catalogue and Python/Node SDKs; MCP and outbound webhooks remain future work |
-| Education and learning | Partial | Educational content artifacts; no adaptive tutor |
-| Business and operations | Partial | Reports, charts and spreadsheets; no CRM/ERP connectors |
+| Education and learning | Partial | Lesson scaffolds and source-grounded practice prompts; no adaptive tutor or curriculum verification |
+| Business and operations | Available | KPI change analysis from supplied figures, reports, charts and spreadsheets; no CRM/ERP connectors |
+| Translation and language intelligence | Partial | Local language identification, provider-backed text/batch translation and translated DOCX/PDF generation; language coverage depends on provider/pair |
 
 ## Shared platform requirements
 
