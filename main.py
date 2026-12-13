@@ -316,11 +316,13 @@ def health() -> dict:
 async def media_upload(file: UploadFile = File(...), _: None = Depends(guard)) -> dict:
     """Store a bounded media upload and return an opaque reusable reference."""
     from core.media_intelligence import MAX_UPLOAD_BYTES
-    raw = await file.read(MAX_UPLOAD_BYTES + 1)
     try:
+        raw = await file.read(MAX_UPLOAD_BYTES + 1)
         record = store_media(raw, file.filename or "upload", file.content_type)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        await file.close()
     return {key: value for key, value in record.items() if key != "path"}
 
 
