@@ -47,7 +47,9 @@ def test_presentation_embeds_four_images_in_grid(tmp_path, monkeypatch):
 
     def fake_build(spec, title, width, height, allow_paid_inference=False):
         calls.append(spec)
-        return image_path
+        generated = tmp_path / f"generated-{len(calls)}.png"
+        Image.new("RGB", (320, 180), "navy").save(generated)
+        return generated
 
     monkeypatch.setattr(presentation, "build_image_asset", fake_build)
     output = presentation.PresentationEngine().build(
