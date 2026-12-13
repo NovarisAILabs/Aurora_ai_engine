@@ -32,6 +32,8 @@ def configured_translation_providers() -> list[str]:
         providers.append("google")
     if os.getenv("LIBRETRANSLATE_URL"):
         providers.append("libretranslate")
+    if os.getenv("AZURE_TRANSLATOR_KEY"):
+        providers.append("azure")
     return providers
 
 
@@ -98,6 +100,25 @@ def _translate_google(text: str, source: str, target: str) -> dict[str, Any]:
     return {"text": item["translatedText"], "detected_source_language": item.get("detectedSourceLanguage")}
 
 
+def _translate_azure(text: str, source: str, target: str) -> dict[str, Any]:
+    base = os.getenv("AZURE_TRANSLATOR_ENDPOINT", "https://api.cognitive.microsofttranslator.com").rstrip("/")
+    params = {"api-version": "3.0", "to": target}
+    if source != "auto":
+        params["from"] = source
+    headers = {
+        "Ocp-Apim-Subscription-Key": os.environ["AZURE_TRANSLATOR_KEY"],
+        "Content-Type": "application/json",
+    }
+    region = os.getenv("AZURE_TRANSLATOR_REGION")
+    if region:
+        headers["Ocp-Apim-Subscription-Region"] = region
+    response = requests.post(f"{base}/translate", params=params, headers=headers, json=[{"text": text}], timeout=TIMEOUT_SECONDS)
+    response.raise_for_status()
+    item = response.json()[0]
+    detected = (item.get("detectedLanguage") or {}).get("language")
+    return {"text": item["translations"][0]["text"], "detected_source_language": detected}
+
+
 def _translate_libre(text: str, source: str, target: str) -> dict[str, Any]:
     base = os.environ["LIBRETRANSLATE_URL"].rstrip("/")
     payload: dict[str, Any] = {"q": text, "source": source, "target": target, "format": "text"}
@@ -115,11 +136,17 @@ def translate_text(text: str, target_language: str, source_language: str = "auto
     value = _validate_text(text)
     target = _validate_code(target_language, "target_language")
     source = "auto" if str(source_language).strip().lower() == "auto" else _validate_code(source_language, "source_language")
-    detected = detect_language(value) if source == "auto" else {"language": source.lower(), "confidence": 1.0, "method": "provided"}
+    if source == "auto":
+        try:
+            detected = detect_language(value)
+        except ValueError:
+            detected = {"language": "und", "confidence": 0.0, "method": "provider-fallback"}
+    else:
+        detected = {"language": source.lower(), "confidence": 1.0, "method": "provided"}
     providers = configured_translation_providers()
     if not providers:
         raise TranslationUnavailable("No translation provider is configured. Set DEEPL_API_KEY, GOOGLE_TRANSLATE_API_KEY or LIBRETRANSLATE_URL.")
-    calls = {"deepl": _translate_deepl, "google": _translate_google, "libretranslate": _translate_libre}
+    calls = {"deepl": _translate_deepl, "google": _translate_google, "libretranslate": _translate_libre, "azure": _translate_azure}
     errors: dict[str, str] = {}
     for provider in providers:
         try:
@@ -157,6 +184,12 @@ def list_languages() -> dict[str, Any]:
                 response = requests.get("https://translation.googleapis.com/language/translate/v2/languages", params={"key": os.environ["GOOGLE_TRANSLATE_API_KEY"], "target": "en"}, timeout=TIMEOUT_SECONDS)
                 response.raise_for_status()
                 parsed = [{"code": x["language"].lower(), "name": x.get("name", x["language"])} for x in response.json()["data"]["languages"]]
+            elif provider == "azure":
+                base = os.getenv("AZURE_TRANSLATOR_ENDPOINT", "https://api.cognitive.microsofttranslator.com").rstrip("/")
+                response = requests.get(f"{base}/languages", params={"api-version": "3.0", "scope": "translation"}, timeout=TIMEOUT_SECONDS)
+                response.raise_for_status()
+                body = response.json().get("translation", {})
+                parsed = [{"code": code.lower(), "name": item.get("name", code)} for code, item in body.items()]
             else:
                 base = os.environ["LIBRETRANSLATE_URL"].rstrip("/")
                 response = requests.get(f"{base}/languages", timeout=TIMEOUT_SECONDS)
@@ -175,8 +208,7 @@ def list_languages() -> dict[str, Any]:
 def translate_batch(texts: list[str], target_language: str, source_language: str = "auto") -> dict[str, Any]:
     if not texts or len(texts) > 50:
         raise ValueError("Batch translation requires between 1 and 50 text items.")
-    results = []
-    for index, text in enumerate(texts):
-        result = translate_text(text, target_language, source_language)
-        results.append({"index": index, **result})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(texts))) as pool:
+        futures = [pool.submit(translate_text, text, target_language, source_language) for text in texts]
+        results = [{"index": index, **future.result()} for index, future in enumerate(futures)]
     return {"count": len(results), "results": results}
