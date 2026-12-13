@@ -5,10 +5,11 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from core.math_engine import MathEngine
 from core.validator import ValidationError, Validator
+from core.media_assets import build_image_asset
 
 THEME_DEFAULT = {
     "primary": "#1F4E79",
@@ -42,6 +43,18 @@ class DesignEngine:
             raise ValidationError("Image size must be between 200 and 4096 pixels")
 
         img = Image.new("RGB", (width, height), palette["background"])
+        visual_spec = data.get("image") or data.get("image_prompt") or data.get("background_image")
+        if visual_spec:
+            visual_path = build_image_asset(visual_spec, f"{title}_background", width, height)
+            try:
+                with Image.open(visual_path) as generated:
+                    background = ImageOps.fit(generated.convert("RGB"), (width, height))
+                img.paste(background, (0, 0))
+                # Keep generated imagery visible while preserving contrast for overlaid copy and charts.
+                wash = Image.new("RGBA", (width, height), (255, 255, 255, 112))
+                img = Image.alpha_composite(img.convert("RGBA"), wash).convert("RGB")
+            finally:
+                visual_path.unlink(missing_ok=True)
         draw = ImageDraw.Draw(img)
         self._draw_background(draw, width, height, palette)
         self._draw_title(draw, title, width, palette)
