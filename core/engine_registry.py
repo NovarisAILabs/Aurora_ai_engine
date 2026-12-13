@@ -23,7 +23,7 @@ class EngineDefinition:
 ENGINE_DEFINITIONS: tuple[EngineDefinition, ...] = (
     EngineDefinition("spreadsheet", "engines.spreadsheet", "SpreadsheetEngine", "Structured workbooks, formulas, charts and formatted data tables.", ".xlsx"),
     EngineDefinition("presentation", "engines.presentation", "PresentationEngine", "PowerPoint decks with speaker notes, embedded visuals and native slide transitions.", ".pptx"),
-    EngineDefinition("document", "engines.document", "DocumentEngine", "DOCX and PDF reports with sections, tables and embedded visuals.", ".docx", 2),
+    EngineDefinition("document", "engines.document", "DocumentEngine", "DOCX and PDF reports with sections, tables and embedded visuals.", ".docx", 1),
     EngineDefinition("design", "engines.design", "DesignEngine", "Raster graphics, charts, banners, posters and visual compositions.", ".png"),
     EngineDefinition("image", "engines.image", "ImageEngine", "Provider-backed image creation and transformations.", ".png", 3),
     EngineDefinition("video", "engines.video", "VideoEngine", "Narrated multi-scene video rendering and configured AI-video routes.", ".mp4", 1),
