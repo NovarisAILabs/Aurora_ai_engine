@@ -214,7 +214,7 @@ def test_capability_catalogue_exposes_all_sixteen_families():
     assert response.status_code == 200
     body = response.json()
     assert body["capability_count"] == 16
-    assert body["planned"] >= 1
+    assert body["planned"] == 0
     items = {item["id"]: item for item in body["capabilities"]}
     assert items["software"]["status"] == "available"
     assert items["research"]["status"] == "partial"
