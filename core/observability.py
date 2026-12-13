@@ -40,7 +40,7 @@ class RuntimeMetrics:
             failed = status_code >= 500
             if failed:
                 self._total_errors += 1
-            if safe_route not in self._routes and len(self._routes) >= _MAX_ROUTES:
+            if safe_route not in self._routes and len(self._routes) >= _MAX_ROUTES - 1:
                 safe_route = "_other"
             item = self._routes.setdefault(
                 safe_route,
