@@ -278,7 +278,7 @@ def extract_document_text(filename: str, content: bytes) -> str:
             for table in document.tables:
                 for row in table.rows:
                     parts.append(" | ".join(cell.text.strip() for cell in row.cells if cell.text.strip()))
-            extracted = "\\n".join(parts)
+            extracted = "\n".join(parts)
         except Exception as exc:
             raise ValueError("The uploaded DOCX file could not be read.") from exc
     elif name.endswith(".pdf"):
@@ -287,7 +287,7 @@ def extract_document_text(filename: str, content: bytes) -> str:
             reader = PdfReader(BytesIO(content), strict=False)
             if len(reader.pages) > 100:
                 raise ValueError("PDF translation is limited to 100 pages.")
-            extracted = "\\n".join((page.extract_text() or "") for page in reader.pages)
+            extracted = "\n".join((page.extract_text() or "") for page in reader.pages)
         except ImportError as exc:
             raise TranslationUnavailable("PDF text extraction is not installed on this server.") from exc
         except ValueError:
