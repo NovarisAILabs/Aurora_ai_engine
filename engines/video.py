@@ -355,11 +355,16 @@ class VideoEngine:
     def _build_hf_zerogpu_video(self, title: str, data: dict) -> Path | None:
         """Generate real text-to-video through the verified LTX-2.3 Gradio Space."""
         enabled = os.getenv("AURORA_HF_ZEROGPU_ENABLED", "false").strip().lower()
+        strict_ai = bool(data.get("require_ai_video"))
         if enabled not in {"1", "true", "yes"}:
-            raise ValidationError("Hugging Face ZeroGPU is disabled; set AURORA_HF_ZEROGPU_ENABLED=true.")
+            if strict_ai:
+                raise ValidationError("Hugging Face ZeroGPU is disabled; set AURORA_HF_ZEROGPU_ENABLED=true.")
+            return None
         token = os.getenv("HF_TOKEN2") or os.getenv("HF_TOKEN")
         if not token:
-            raise ValidationError("Hugging Face ZeroGPU needs HF_TOKEN2 or HF_TOKEN; no token value is logged.")
+            if strict_ai:
+                raise ValidationError("Hugging Face ZeroGPU needs HF_TOKEN2 or HF_TOKEN; no token value is logged.")
+            return None
         space = os.getenv("AURORA_HF_ZEROGPU_SPACE", "Lightricks/LTX-2-3").strip()
         api_name = os.getenv("AURORA_HF_ZEROGPU_API", "/generate_video").strip()
         scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
