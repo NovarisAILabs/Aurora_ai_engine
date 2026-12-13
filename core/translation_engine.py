@@ -62,10 +62,27 @@ def _detect_libre(text: str) -> dict[str, Any]:
     return {"language": str(item["language"]).lower(), "confidence": float(item.get("confidence", 0.0)), "method": "libretranslate-detect"}
 
 
-def detect_language(text: str) -> dict[str, Any]:
+def _detect_with_providers(text: str) -> dict[str, Any] | None:
+    detectors = {"google": _detect_google, "libretranslate": _detect_libre}
+    for provider in configured_translation_providers():
+        detector = detectors.get(provider)
+        if detector is None:
+            continue
+        try:
+            return detector(text)
+        except Exception:
+            continue
+    return None
+
+
+def detect_language(text: str, prefer_provider: bool = False) -> dict[str, Any]:
     cleaned = str(text or "").strip()
     if len(cleaned) < 3:
         raise ValueError("Provide at least three characters for language detection.")
+    if prefer_provider:
+        remote = _detect_with_providers(cleaned[:5000])
+        if remote is not None:
+            return remote
     local_result: dict[str, Any] | None = None
     try:
         from langdetect import DetectorFactory, detect_langs
@@ -80,20 +97,12 @@ def detect_language(text: str) -> dict[str, Any]:
         pass
     except Exception:
         pass
-    # Use explicitly configured remote detection when local confidence is weak.
-    providers = configured_translation_providers()
-    detectors = {"google": _detect_google, "libretranslate": _detect_libre}
-    for provider in providers:
-        detector = detectors.get(provider)
-        if detector is None:
-            continue
-        try:
-            return detector(cleaned)
-        except Exception:
-            continue
+    remote = _detect_with_providers(cleaned[:5000])
+    if remote is not None:
+        return remote
     if local_result is not None:
         return local_result
-    if not providers:
+    if not configured_translation_providers():
         raise TranslationUnavailable("Local language detection is unavailable and no translation provider is configured for fallback detection.")
     raise ValueError("Language could not be identified reliably. Provide source_language explicitly or configure another detection provider.")
 
