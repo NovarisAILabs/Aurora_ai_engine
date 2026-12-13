@@ -76,6 +76,8 @@ ENGINE_SPECS: Dict[str, tuple] = {
 # How many builds of each kind may run at once (protects small free-tier servers).
 ENGINE_CONCURRENCY = {"video": 1, "image": 3, "code": 2, "document": 1}
 DEFAULT_CONCURRENCY = 6
+# Local image-to-video rendering is CPU/memory intensive on small hosts.
+MEDIA_VIDEO_SLOT = threading.BoundedSemaphore(1)
 
 ENGINES: Dict[str, Any] = {}
 UNAVAILABLE: Dict[str, str] = {}
@@ -391,6 +393,18 @@ def media_image_to_video(
     _: None = Depends(guard),
 ) -> FileResponse:
     """Create a lightweight local motion clip from a reference image (no hosted inference)."""
+    if not MEDIA_VIDEO_SLOT.acquire(timeout=2):
+        raise HTTPException(
+            status_code=503,
+            detail="The local video renderer is busy. Please retry shortly.",
+            headers={"Retry-After": "10"},
+        )
+
+    base = None
+    video = None
+    still_path: Path | None = None
+    output_path: Path | None = None
+    response_owns_output = False
     try:
         _, source = resolve_media_ref(media_ref, expected_kind="image")
         from PIL import Image
@@ -412,6 +426,7 @@ def media_image_to_video(
             still_path = Path(still.name)
             still.close()
             canvas.save(still_path, format="JPEG", quality=92)
+
         base = ImageClip(str(still_path)).set_duration(duration)
         moving = base.resize(lambda t: 1.0 + 0.07 * (t / max(duration, 1))).set_position("center")
         video = CompositeVideoClip([moving], size=(1280, 720)).set_duration(duration)
@@ -419,29 +434,36 @@ def media_image_to_video(
         output_path = Path(handle.name)
         handle.close()
         video.write_videofile(str(output_path), fps=24, codec="libx264", audio=False, logger=None)
-        video.close()
-        base.close()
-        still_path.unlink(missing_ok=True)
         Validator.verify_file(str(output_path), ".mp4", min_size_bytes=5000)
         with output_path.open("rb") as stream:
             stream.seek(4)
             if stream.read(4) != b"ftyp":
                 raise ValidationError("The generated video is not a valid MP4.")
-        generated_ref = store_media(output_path.read_bytes(), "aurora-motion.mp4", "video/mp4")["media_ref"]
-        return FileResponse(
+
+        response = FileResponse(
             output_path, media_type="video/mp4", filename="aurora-image-motion.mp4",
             background=BackgroundTask(safe_unlink, output_path),
             headers={"X-Aurora-Engine": "image-to-video", "X-Aurora-Provider": "local-motion"},
         )
+        response_owns_output = True
+        return response
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         log.exception("Image-to-video rendering failed")
-        if "output_path" in locals():
-            safe_unlink(output_path)
-        if "still_path" in locals():
-            safe_unlink(still_path)
         raise HTTPException(status_code=502, detail=f"Image-to-video rendering unavailable ({type(exc).__name__}).") from exc
+    finally:
+        # Always release MoviePy readers and temporary stills, including failed renders.
+        for clip in (video, base):
+            if clip is not None:
+                try:
+                    clip.close()
+                except Exception:
+                    log.warning("Could not close a MoviePy clip cleanly", exc_info=True)
+        safe_unlink(still_path)
+        if output_path is not None and not response_owns_output:
+            safe_unlink(output_path)
+        MEDIA_VIDEO_SLOT.release()
 
 
 @app.post("/api/v1/create")
