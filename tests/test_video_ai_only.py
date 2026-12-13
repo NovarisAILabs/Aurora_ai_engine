@@ -87,8 +87,10 @@ def test_hf_zerogpu_supports_legacy_hf_token_client(monkeypatch, tmp_path):
     engine = bare_engine()
     engine._verify_generative_mp4 = lambda path: None
     result = engine._build_hf_zerogpu_video("Test", {"prompt": "moving city"})
-    assert result == video_path
+    assert result is not None
+    assert result.read_bytes() == video_path.read_bytes()
     assert calls["token"] == "preferred-token"
+    result.unlink(missing_ok=True)
 
 
 @pytest.mark.parametrize("same_frames", [True, False])
