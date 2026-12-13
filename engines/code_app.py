@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from core.validator import ValidationError
+from core.media_assets import build_image_asset, normalize_image_specs
 
 
 class CodeAppEngine:
@@ -62,6 +63,7 @@ class CodeAppEngine:
             raise ValidationError(f"Project exceeds the {self.MAX_FILES}-file limit.")
 
         normalized: dict[str, str] = {}
+        binary_files: dict[str, bytes] = {}
         total = 0
         for item in files:
             if not isinstance(item, dict):
@@ -87,6 +89,27 @@ class CodeAppEngine:
             total += len(normalized["README.md"].encode("utf-8"))
         if total > self.MAX_TOTAL_BYTES:
             raise ValidationError("Project exceeds the total uncompressed size limit.")
+
+        # Generated visuals can be bundled into the project as normal image assets.
+        for idx, visual_spec in enumerate(normalize_image_specs(data.get("images"))):
+            raw_path = visual_spec.get("path") if isinstance(visual_spec, dict) else None
+            image_name = self._safe_path(raw_path or f"assets/aurora-image-{idx + 1}.png")
+            if not image_name.lower().endswith(".png"):
+                raise ValidationError("Generated project image paths must end in .png.")
+            if image_name in normalized or image_name in binary_files:
+                raise ValidationError(f"Duplicate project path: {image_name}")
+            visual_path = build_image_asset(visual_spec, f"{title}_project_image_{idx + 1}", 768, 768, seed=500 + idx)
+            try:
+                image_bytes = visual_path.read_bytes()
+            finally:
+                visual_path.unlink(missing_ok=True)
+            if len(image_bytes) > self.MAX_FILE_BYTES:
+                raise ValidationError(f"Generated project image is too large: {image_name}")
+            binary_files[image_name] = image_bytes
+            total += len(image_bytes)
+            if total > self.MAX_TOTAL_BYTES:
+                raise ValidationError("Project exceeds the total uncompressed size limit.")
+
         if not any(name in normalized for name in ("index.html", "README.md", "package.json", "pyproject.toml")):
             normalized["README.md"] = (
                 f"# {title}\n\nGenerated project source. Review the files before running.\n"
@@ -98,6 +121,8 @@ class CodeAppEngine:
         try:
             with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 for filename, content in normalized.items():
+                    archive.writestr(filename, content)
+                for filename, content in binary_files.items():
                     archive.writestr(filename, content)
             with zipfile.ZipFile(path, "r") as archive:
                 bad = archive.testzip()
