@@ -124,6 +124,11 @@ class AuroraClient:
     def translation_languages(self) -> dict[str, Any]:
         return self._request("GET", "/api/v1/translate/languages").json()
 
+    def synthesize_speech(self, text: str, voice: str = "en-US-AriaNeural", rate: str = "+0%") -> Artifact:
+        return self._artifact(self._request("POST", "/api/v1/audio/speech", json={
+            "text": text, "voice": voice, "rate": rate,
+        }))
+
     def transcribe_audio(self, media_ref: str, allow_paid_inference: bool = False) -> dict[str, Any]:
         return self._request("POST", "/api/v1/audio/transcribe", data={
             "media_ref": media_ref, "allow_paid_inference": str(allow_paid_inference).lower(),
