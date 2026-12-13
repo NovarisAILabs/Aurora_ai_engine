@@ -35,10 +35,15 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/health` | Service status + loaded engines |\n| POST | `/api/v1/smart-create` | Turn a natural-language prompt into a generated artifact |
+| GET | `/health` | Service status + loaded engines |
+| POST | `/api/v1/smart-create` | Turn a natural-language prompt into a generated artifact |
 | POST | `/api/v1/create` | Create a file and return it as a download |
 
-## Studio behaviour\n\nNatural-language prompts in the studio use `/api/v1/smart-create` and the multi-provider planner. Pasting a JSON payload continues to use `/api/v1/create` for deterministic/manual builds. The Code / App engine packages validated source files into a ZIP; generated code is **not executed** by this service. Run projects only in a separately isolated environment after review.\n\n## Sample payloads
+## Studio behaviour
+
+Natural-language prompts in the studio use `/api/v1/smart-create` and the multi-provider planner. Pasting a JSON payload continues to use `/api/v1/create` for deterministic/manual builds. The Code / App engine packages validated source files into a ZIP; generated code is **not executed** by this service. Run projects only in a separately isolated environment after review.
+
+## Sample payloads
 
 ### 1. Spreadsheet (.xlsx)
 
