@@ -41,6 +41,7 @@ from starlette.background import BackgroundTask
 
 from core.ai_planner import plan_blueprint
 from core.media_intelligence import inspect_media, resolve_media_ref, store_media
+from core.observability import RUNTIME_METRICS
 from core.runtime import (
     RateLimiter,
     env_int,
@@ -167,18 +168,26 @@ async def request_context(request: Request, call_next):
                 return JSONResponse(status_code=413, content={"detail": "Request body exceeds the 2 MB limit.", "request_id": request_id})
         except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header.", "request_id": request_id})
-    started = time.perf_counter()
-    response = await call_next(request)
-    response.headers["X-Request-ID"] = request_id
-    log.info(
-        "%s %s -> %s in %dms [%s]",
-        request.method,
-        request.url.path,
-        response.status_code,
-        (time.perf_counter() - started) * 1000,
-        request_id,
-    )
-    return response
+    started = RUNTIME_METRICS.begin()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", "unmatched")
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        RUNTIME_METRICS.finish(route_path, status_code, started)
+        log.info(
+            "%s %s -> %s in %dms [%s]",
+            request.method,
+            route_path,
+            status_code,
+            elapsed_ms,
+            request_id,
+        )
 
 
 @app.exception_handler(Exception)
@@ -296,6 +305,12 @@ def home() -> HTMLResponse:
     if html_file.exists():
         return HTMLResponse(html_file.read_text(encoding="utf-8"))
     return HTMLResponse("<h1>AURORA Creation Engine</h1><p>Visit <a href='/docs'>/docs</a></p>")
+
+
+@app.get("/ops/metrics")
+def runtime_metrics() -> dict:
+    """Aggregate, privacy-preserving process telemetry for production monitoring."""
+    return RUNTIME_METRICS.snapshot()
 
 
 @app.get("/readyz")
