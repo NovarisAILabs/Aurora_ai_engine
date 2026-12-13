@@ -38,7 +38,7 @@ Open the interactive API docs at http://localhost:8000/docs — paste any payloa
 | --- | --- | --- |
 | GET | `/health` | Service status + loaded engines |
 | POST | `/api/v1/smart-create` | Turn a natural-language prompt into a generated artifact |
-| POST | `/api/v1/create` | Create a file and return it as a download |
+| POST | `/api/v1/create` | Create a single file and return it as a download |\n| POST | `/api/v1/workflow-create` | Build up to six artifacts sequentially and download one ZIP bundle |
 
 ## Studio behaviour
 
@@ -239,3 +239,43 @@ pip install -r requirements-dev.txt
 pytest
 ```
 - Formula evaluation accepts arithmetic expressions only (numbers, `+ - * / % ** //`, parentheses) via an AST whitelist — no code execution.
+
+
+## Multi-artifact creation workflow
+
+Use `POST /api/v1/workflow-create` when one request should produce several deliverables together. The workflow accepts 1–6 tasks, runs them sequentially through the same specialist engines and validation boundary as normal creation, then returns a ZIP containing every artifact plus `manifest.json`. If any task fails, AURORA returns an error and removes staged partial outputs rather than returning an incomplete bundle.
+
+Example:
+
+```json
+{
+  "title": "Launch pack",
+  "tasks": [
+    {
+      "engine_type": "document",
+      "title": "Launch brief",
+      "data": {
+        "sections": [
+          {"heading": "Overview", "paragraphs": ["A concise launch brief."]}
+        ]
+      }
+    },
+    {
+      "engine_type": "presentation",
+      "title": "Launch slides",
+      "data": {
+        "slides": [
+          {"title": "Launch", "bullets": ["Goal", "Audience", "Next steps"]}
+        ]
+      }
+    },
+    {
+      "engine_type": "design",
+      "title": "Launch banner",
+      "data": {"kind": "banner", "message": "A new chapter begins"}
+    }
+  ]
+}
+```
+
+Each task may set `allow_paid_inference` to `true` only when that specific request is approved; the server must also have paid inference enabled. It defaults to `false`. Code/App outputs remain ZIP source packages and are never executed by the workflow. The six-task limit and sequential execution keep memory and CPU use bounded on small hosting plans.
