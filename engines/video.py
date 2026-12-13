@@ -188,7 +188,7 @@ class VideoEngine:
     def _build_fal_video(self, title: str, data: dict) -> Path | None:
         """Generate video on a separately hosted fal GPU endpoint; opt-in and may be billable."""
         token = os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")
-        model = os.getenv("AURORA_FAL_VIDEO_MODEL", "").strip()
+        model = os.getenv("AURORA_FAL_VIDEO_MODEL", "fal-ai/wan/v2.7/text-to-video").strip()
         if not token or not model:
             log.warning("fal video selected without FAL_API_KEY or AURORA_FAL_VIDEO_MODEL; using local slideshow.")
             return None
@@ -207,6 +207,9 @@ class VideoEngine:
             "prompt": prompt,
             "duration": duration,
             "aspect_ratio": str(data.get("aspect_ratio") or "16:9"),
+            "resolution": str(data.get("resolution") or "720p"),
+            "negative_prompt": str(data.get("negative_prompt") or "")[:500],
+            "enable_safety_checker": True,
         }
         output_path: Path | None = None
         try:
