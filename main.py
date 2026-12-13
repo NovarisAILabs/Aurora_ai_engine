@@ -10,6 +10,7 @@ Configuration (all optional, via environment variables):
     AURORA_RETENTION_MINUTES  stale staged files are purged at startup (default 60)
     AURORA_IMAGE_PROVIDERS    provider order, e.g. "huggingface,pollinations"
     HF_TOKEN                  enables the Hugging Face FLUX image provider
+    FAL_API_KEY / FAL_KEY     enables optional hosted GPU image/video inference
     GROQ_API_KEY              enables the Groq planner provider
     GEMINI_API_KEY            enables the Gemini planner provider
     LOG_LEVEL                 default INFO
@@ -294,7 +295,7 @@ def health() -> dict:
         "image_provider_pollinations": bool(os.getenv("POLLINATIONS_API_KEY")),
         "image_provider_local": bool(os.getenv("AURORA_LOCAL_IMAGE_MODEL")),
         "video_provider": os.getenv("AURORA_VIDEO_PROVIDER", "local"),
-        "video_provider_fal_configured": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_FAL_VIDEO_MODEL")),
+        "video_provider_fal_configured": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_VIDEO_PROVIDER", "local").lower() == "fal"),
         "planner_groq": bool(os.getenv("GROQ_API_KEY")),
         "planner_gemini": bool(os.getenv("GEMINI_API_KEY")),
         "timestamp": datetime.now(timezone.utc).isoformat(),
