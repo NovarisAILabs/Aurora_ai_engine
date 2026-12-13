@@ -25,33 +25,55 @@ def _subject(prompt: str) -> str:
 
 def _document(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
+    is_aurora = "aurora" in prompt.lower()
+    if is_aurora:
+        sections = [
+            {"heading": "Executive overview", "paragraphs": [
+                "AURORA Creation Engine is a standalone, modular creation platform. Applications can use it through its HTTP API without depending on the AURORA Personal Intelligence app.",
+                "Its purpose is to turn structured requests and natural-language prompts into validated downloadable artifacts, with provider and generation-method information kept explicit."
+            ], "bullets": ["Independent service and API", "Seven specialist creation engines", "Shared orchestration, validation and output delivery"]},
+            {"heading": "Specialist creation engines", "paragraphs": [
+                "Each engine focuses on a deliverable type while sharing common request contracts, provider handling and artifact validation."
+            ], "bullets": ["Spreadsheets: formatted workbooks, formulas and charts", "Presentations: PowerPoint slides, speaker notes, embedded visuals and transitions", "Documents: DOCX and PDF reports with tables and images", "Design and image: PNG graphics and provider-backed image generation", "Video: narrated scenes and local motion rendering, with separate configured AI-video routes", "Code: source project validation and ZIP packaging without executing generated code"]},
+            {"heading": "Shared platform services", "paragraphs": [
+                "A central engine registry publishes engine availability and concurrency limits. A provider registry reports configured integrations without exposing keys. A tenant-scoped asynchronous job service supports status polling, queued cancellation, artifact download and bounded multi-engine workflows."
+            ], "bullets": ["Validated request contracts", "Verified artifact signatures and file sizes", "Tenant-owned jobs and usage visibility", "Research source discovery through configured providers"]},
+            {"heading": "Quality, safety and transparency", "paragraphs": [
+                "Provider outages must produce clear failures rather than falsely labelled outputs. Local-router results are deterministic templates, not generative-model outputs. Search results retain source provenance but are not independently fact-checked by the engine.",
+                "Paid image and video inference remains disabled unless both the operator and the individual request explicitly approve it."
+            ], "bullets": ["No fabricated research citations", "No synthetic user analytics presented as actual metrics", "Generated code is packaged, not run", "Local slideshow video is not represented as genuine AI video"]},
+            {"heading": "Integration and deployment", "paragraphs": [
+                "The service exposes OpenAPI documentation and Python and Node.js SDKs. AURORA Personal Intelligence can call the Creation Engine like any other authorised client. Other developers can integrate independently using the same API contracts.",
+                "The current asynchronous executor and SQLite job store are intended for a single service process with persistent local storage. Distributed queues, cross-replica usage accounting and outbound webhooks remain future platform work."
+            ], "bullets": ["Configure tenant API-key hashes and restricted CORS origins", "Use persistent storage for job state and artifacts", "Configure only the provider credentials required by each deployment", "Monitor health, readiness, provider status and aggregate metrics"]},
+        ]
+    else:
+        sections = [
+            {"heading": "Executive overview", "paragraphs": [
+                f"This document provides a structured draft about {subject}. Replace bracketed guidance with verified details before publication.",
+                "This local fallback is a content scaffold, not a claim that a generative model authored or verified the document."
+            ], "bullets": ["Purpose and intended outcome", "Audience and scope", "Decisions or actions required"]},
+            {"heading": "Background and requirements", "paragraphs": [
+                "Explain the current situation, the need being addressed and the constraints that shape the work."
+            ], "bullets": ["Current context", "Key requirements", "Assumptions that need confirmation"]},
+            {"heading": "Approach and delivery", "paragraphs": [
+                "Describe the proposed method, the people or systems involved, and how progress and quality will be assessed."
+            ], "bullets": ["Implementation stages", "Resources and responsibilities", "Validation and review checkpoints"]},
+            {"heading": "Risks and next steps", "paragraphs": [
+                "Record unresolved questions, material risks and the next actions needed to move from draft to approved deliverable."
+            ], "bullets": ["Verify facts and figures", "Assign action owners", "Set measurable acceptance criteria"]},
+        ]
     return {
         "engine_type": "document",
-        "title": subject[:100].title(),
+        "title": "AURORA Creation Engine Overview" if is_aurora else subject[:100].title(),
         "data": {
-            "subtitle": "A structured project overview",
+            "subtitle": "Standalone platform overview" if is_aurora else "Structured working draft",
             "format": "pdf" if "pdf" in prompt.lower() else "docx",
-            "sections": [
-                {"heading": "Executive overview", "paragraphs": [
-                    f"This document presents {subject}. It is organised to explain the purpose, major capabilities, intended users and practical value.",
-                    "This is a locally structured draft. Verify project-specific facts, figures and claims before external publication."
-                ], "bullets": ["Purpose and intended outcome", "Core capabilities and user value", "Implementation considerations"]},
-                {"heading": "Key capabilities", "paragraphs": [
-                    "Describe each capability in terms of the user problem it solves, the workflow it supports and the expected output."
-                ], "bullets": ["Clear user workflow", "Consistent output quality", "Validation and error reporting"]},
-                {"heading": "Delivery and quality", "paragraphs": [
-                    "A reliable delivery process should validate content, verify the generated file, disclose unavailable services and preserve a clear record of the generation method."
-                ], "bullets": ["Review content for accuracy", "Test the deliverable", "Record assumptions and limitations"]},
-                {"heading": "Next steps", "paragraphs": [
-                    "Replace illustrative wording with approved project details, assign owners and confirm measurable acceptance criteria."
-                ], "bullets": ["Confirm requirements", "Review and approve content", "Publish the final version"]}
-            ]
+            "sections": sections,
         },
         "planning_provider": "local-router",
         "planning_fallback": True
     }
-
-
 def _presentation(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
     wants_visuals = any(word in prompt.lower() for word in ("image", "images", "picture", "pictures", "photo", "photos", "visual"))
@@ -103,58 +125,89 @@ def _presentation(prompt: str) -> dict[str, Any]:
 
 def _design(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
-    # These are sample values, never real account analytics.
-    rows = [
-        {"category": "Jan", "value": 120}, {"category": "Feb", "value": 165},
-        {"category": "Mar", "value": 190}, {"category": "Apr", "value": 240},
-        {"category": "May", "value": 285}, {"category": "Jun", "value": 330}
-    ]
+    lowered = prompt.lower()
+    wants_chart = any(word in lowered for word in ("chart", "graph", "analytics", "statistics", "trend", "monthly users"))
+    if wants_chart:
+        # No real user metrics were supplied. Zero values are an editable template,
+        # explicitly labelled so no one mistakes the output for actual analytics.
+        rows = [{"category": month, "value": 0} for month in (
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+        )]
+        return {
+            "engine_type": "design",
+            "title": "Monthly User Tracking Template" if "user" in lowered else subject[:100].title(),
+            "data": {
+                "kind": "chart",
+                "rows": rows,
+                "category_key": "category",
+                "value_key": "value",
+                "caption": "EDITABLE TEMPLATE • zeros are placeholders, not actual analytics • replace with verified data",
+            },
+            "planning_provider": "local-router",
+            "planning_fallback": True,
+            "data_notice": "No source data was supplied. All zero values are editable placeholders, not actual analytics.",
+        }
+
+    is_command_center = any(word in lowered for word in ("command center", "dashboard", "control center"))
+    label = "AURORA COMMAND CENTER" if is_command_center else subject[:80].upper()
     return {
         "engine_type": "design",
-        "title": subject[:100].title(),
-        "data": {"kind": "chart", "rows": rows, "category_key": "category", "value_key": "value",
-                 "caption": "Illustrative sample data — replace with verified analytics"},
+        "title": "AURORA Command Center Concept" if is_command_center else subject[:100].title(),
+        "data": {
+            "kind": "poster" if is_command_center else "banner",
+            "message": label,
+            "caption": "STATIC GRAPHIC CONCEPT • not an interactive dashboard" if is_command_center else "Static design draft",
+        },
         "planning_provider": "local-router",
         "planning_fallback": True,
-        "data_notice": "Illustrative sample values; not actual user analytics."
+        "data_notice": "This is a static PNG design. It is not an interactive application interface.",
     }
-
-
 def _spreadsheet(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
-    rows = [
-        {"category": "Jan", "value": 120}, {"category": "Feb", "value": 165},
-        {"category": "Mar", "value": 190}, {"category": "Apr", "value": 240},
-        {"category": "May", "value": 285}, {"category": "Jun", "value": 330}
-    ]
+    lowered = prompt.lower()
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    rows = [{"category": month, "value": 0} for month in months]
+    metric = "users" if "user" in lowered else "value"
     return {
         "engine_type": "spreadsheet",
-        "title": subject[:100].title(),
-        "data": {"rows": rows, "category_key": "category", "value_key": "value",
-                 "notes": "Illustrative sample values; replace with verified data."},
+        "title": "Monthly User Tracking Template" if "user" in lowered else subject[:100].title(),
+        "data": {
+            "rows": rows,
+            "category_key": "category",
+            "value_key": "value",
+            "formulas": {
+                "Total": "0",
+                "Average": "0",
+            },
+            "notes": f"EDITABLE TEMPLATE: monthly {metric} values are zero placeholders because no source data was supplied. Replace them with verified figures before using the totals or chart.",
+            "chart": {"type": "line", "title": "Monthly tracking", "labels": months, "series": [0] * 12},
+        },
         "planning_provider": "local-router",
         "planning_fallback": True,
-        "data_notice": "Illustrative sample values; not actual user analytics."
+        "data_notice": "Template only; zero values are placeholders, not actual metrics.",
     }
-
-
 def _video(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
+    match = re.search(r"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b", prompt, flags=re.I)
+    requested = int(round(float(match.group(1)))) if match else 12
+    total_duration = max(6, min(requested, 360))
+    quotient, remainder = divmod(total_duration, 3)
+    durations = [quotient + (1 if index < remainder else 0) for index in range(3)]
     scenes = [
         {"prompt": f"Cinematic opening visual introducing {subject}, premium lighting and clean composition",
-         "narration": f"Welcome. This is {subject}. Discover a new way to turn ideas into useful results.", "duration": 4},
+         "narration": f"Welcome. This is {subject}. Discover a new way to turn ideas into useful results.", "duration": durations[0]},
         {"prompt": f"Showcase montage representing the main features of {subject}, polished motion graphics",
-         "narration": "Explore the tools, creative workflows and practical capabilities designed to help you get things done.", "duration": 4},
+         "narration": "Explore the tools, creative workflows and practical capabilities designed to help you get things done.", "duration": durations[1]},
         {"prompt": f"Confident closing hero shot for {subject}, elegant title treatment and clear call to action",
-         "narration": "Your next idea starts here. Thank you for being part of the journey.", "duration": 4}
+         "narration": "Your next idea starts here. Thank you for being part of the journey.", "duration": durations[2]}
     ]
     return {
-        "engine_type": "video", "title": subject[:100].title(),
+        "engine_type": "video", "title": subject[:100],
         "data": {"voice": "en-US-AriaNeural", "scenes": scenes, "transition": "fade"},
-        "planning_provider": "local-router", "planning_fallback": True
+        "planning_provider": "local-router", "planning_fallback": True,
+        "duration_notice": f"Planned scene duration totals {total_duration} seconds. Rendering mode depends on the configured video provider."
     }
-
-
 def _code(prompt: str) -> dict[str, Any]:
     subject = _subject(prompt)
     title = subject[:80].title()
