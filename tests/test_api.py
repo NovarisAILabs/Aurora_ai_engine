@@ -210,7 +210,7 @@ def test_capability_catalogue_exposes_all_fifteen_families():
     assert body["planned"] >= 1
     items = {item["id"]: item for item in body["capabilities"]}
     assert items["software"]["status"] == "available"
-    assert items["research"]["status"] == "planned"
+    assert items["research"]["status"] == "partial"
     assert "/api/v1/smart-create" in items["software"]["endpoints"]
 
 
@@ -227,3 +227,92 @@ def test_math_summary_and_safe_formula_endpoints():
 
 def test_release_version_is_current():
     assert client.get("/health").json()["version"] == "1.6.0"
+
+
+def test_provider_registry_is_exposed_without_secrets(monkeypatch):
+    response = client.get("/api/v1/providers")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["secrets_exposed"] is False
+    assert isinstance(body["providers"], list)
+    assert "GROQ_API_KEY" not in response.text
+
+
+def test_tenant_keys_isolate_job_status(tmp_path, monkeypatch):
+    import hashlib
+    from core.jobs import JobStore
+
+    output = tmp_path / "tenant-output"
+    output.mkdir()
+    store = JobStore(tmp_path / "tenant-jobs.sqlite3", output)
+    job_id = store.create("tenant:alpha", {"mode": "smart"}, "Alpha job", "code")
+    monkeypatch.setattr(main, "JOB_STORE", store)
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setattr(main, "TENANT_KEY_HASHES", {
+        "alpha": hashlib.sha256(b"alpha-secret").hexdigest(),
+        "beta": hashlib.sha256(b"beta-secret").hexdigest(),
+    })
+    alpha = client.get(f"/api/v1/jobs/{job_id}", headers={"X-API-Key": "alpha-secret"})
+    beta = client.get(f"/api/v1/jobs/{job_id}", headers={"X-API-Key": "beta-secret"})
+    missing = client.get(f"/api/v1/jobs/{job_id}")
+    assert alpha.status_code == 200
+    assert alpha.json()["state"] == "queued"
+    assert beta.status_code == 404
+    assert missing.status_code == 401
+
+
+def test_async_job_submission_and_download(tmp_path, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from core.jobs import JobStore
+
+    output = tmp_path / "async-output"
+    output.mkdir()
+    store = JobStore(tmp_path / "async-jobs.sqlite3", output)
+    executor = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(main, "JOB_STORE", store)
+    monkeypatch.setattr(main, "JOB_EXECUTOR", executor)
+
+    def fake_worker(job_id):
+        payload = store.claim(job_id)
+        assert payload["engine_type"] == "code"
+        artifact = output / "portfolio.zip"
+        artifact.write_bytes(b"PK\\x03\\x04" + b"valid-test-file")
+        store.complete(job_id, str(artifact), artifact.name, "application/zip", artifact.stat().st_size,
+                       "test-provider", "generated", 12)
+
+    monkeypatch.setattr(main, "_execute_async_job", fake_worker)
+    try:
+        submitted = client.post("/api/v1/jobs", json={
+            "engine_type": "code", "mode": "smart", "prompt": "Build a portfolio"
+        })
+        assert submitted.status_code == 202, submitted.text
+        job_id = submitted.json()["job_id"]
+        deadline = time.monotonic() + 3
+        status = client.get(f"/api/v1/jobs/{job_id}")
+        while status.status_code == 200 and status.json()["state"] in {"queued", "running"} and time.monotonic() < deadline:
+            time.sleep(0.01)
+            status = client.get(f"/api/v1/jobs/{job_id}")
+        assert status.status_code == 200
+        assert status.json()["state"] == "completed"
+        downloaded = client.get(f"/api/v1/jobs/{job_id}/download")
+        assert downloaded.status_code == 200
+        assert downloaded.content.startswith(b"PK\\x03\\x04")
+        assert downloaded.headers["x-aurora-provider"] == "test-provider"
+    finally:
+        executor.shutdown(wait=True)
+
+
+def test_queued_job_can_be_cancelled_with_tenant_key(tmp_path, monkeypatch):
+    from core.jobs import JobStore
+
+    output = tmp_path / "cancel-output"
+    output.mkdir()
+    store = JobStore(tmp_path / "cancel-jobs.sqlite3", output)
+    job_id = store.create("legacy", {"mode": "smart"}, "Cancel me", "code")
+    monkeypatch.setattr(main, "JOB_STORE", store)
+    monkeypatch.setattr(main, "API_KEY", "test-secret")
+    monkeypatch.setattr(main, "TENANT_KEY_HASHES", {})
+    response = client.delete(f"/api/v1/jobs/{job_id}", headers={"X-API-Key": "test-secret"})
+    assert response.status_code == 202
+    assert response.json()["state"] == "cancelled"
