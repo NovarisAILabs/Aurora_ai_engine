@@ -367,6 +367,7 @@ def media_image_to_image(
         output.close()
         result.convert("RGB").save(output_path, format="PNG", optimize=True)
         Validator.verify_file(str(output_path), ".png", min_size_bytes=512)
+        generated_ref = store_media(output_path.read_bytes(), "aurora-transform.png", "image/png")["media_ref"]
         return FileResponse(
             output_path, media_type="image/png", filename="aurora-image-transform.png",
             background=BackgroundTask(safe_unlink, output_path),
@@ -419,6 +420,7 @@ def media_image_to_video(
             stream.seek(4)
             if stream.read(4) != b"ftyp":
                 raise ValidationError("The generated video is not a valid MP4.")
+        generated_ref = store_media(output_path.read_bytes(), "aurora-motion.mp4", "video/mp4")["media_ref"]
         return FileResponse(
             output_path, media_type="video/mp4", filename="aurora-image-motion.mp4",
             background=BackgroundTask(safe_unlink, output_path),
