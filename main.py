@@ -45,7 +45,7 @@ from core.capabilities import capability_snapshot
 from core.jobs import JobStore
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
-from core.research_engine import ResearchProviderError, ResearchUnavailable, search as research_search
+from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
 from core.math_api import MathFormulaRequest, MathSummaryRequest, evaluate_expression, summarize_values
 from core.media_intelligence import inspect_media, resolve_media_ref, store_media
 from core.observability import RUNTIME_METRICS
@@ -352,7 +352,7 @@ def home() -> HTMLResponse:
 @app.get("/api/v1/capabilities")
 def capabilities(_: str = Depends(guard)) -> dict:
     """List the platform's 15 capability families with honest live status."""
-    return capability_snapshot(set(ENGINES), research_configured=bool(provider_snapshot()["configured_count"]))
+    return capability_snapshot(set(ENGINES), research_configured=bool(configured_research_providers()))
 
 
 @app.get("/api/v1/providers")
@@ -434,8 +434,9 @@ def health() -> dict:
         "missing_engines": sorted(set(ENGINE_SPECS).difference(ENGINES)),
         "version": VERSION,
         "engines": sorted(ENGINES.keys()),
+        "engine_registry": REGISTRY.snapshot(),
         "unavailable": {name: "Engine failed to load; check server logs." for name in UNAVAILABLE},
-        "auth_required": bool(API_KEY),
+        "auth_required": bool(API_KEY or TENANT_KEY_HASHES),
         "image_provider_hf": bool(os.getenv("HF_TOKEN")),
         "image_provider_fal": bool((os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) and os.getenv("AURORA_ALLOW_PAID_INFERENCE", "false").lower() in {"1", "true", "yes"}),
         "image_provider_pollinations": bool(os.getenv("POLLINATIONS_API_KEY")),
