@@ -90,6 +90,24 @@ export class AuroraClient {
     return this.request("/api/v1/translate/detect", { method: "POST", body: { text } });
   }
   translationLanguages() { return this.request("/api/v1/translate/languages"); }
+  educationLesson(topic, level = "beginner", options = {}) {
+    return this.request("/api/v1/education/lesson", { method: "POST", body: { topic, level, ...options } });
+  }
+  educationQuiz(topic, options = {}) {
+    return this.request("/api/v1/education/quiz", { method: "POST", body: { topic, ...options } });
+  }
+  supportAnswer(question, knowledge, maxSources = 3) {
+    return this.request("/api/v1/support/answer", { method: "POST", body: { question, knowledge, max_sources: maxSources } });
+  }
+  analyzeBusinessMetrics(metrics) {
+    return this.request("/api/v1/business/metrics", { method: "POST", body: { metrics } });
+  }
+  planAgentTask(goal, actions) {
+    return this.request("/api/v1/agents/plan", { method: "POST", body: { goal, actions } });
+  }
+  researchPack(query, options = {}) {
+    return this.request("/api/v1/research/pack", { method: "POST", body: { query, ...options }, binary: true });
+  }
   synthesizeSpeech(text, voice = "en-US-AriaNeural", rate = "+0%") {
     return this.request("/api/v1/audio/speech", { method: "POST", body: { text, voice, rate }, binary: true });
   }
