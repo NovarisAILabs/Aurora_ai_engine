@@ -43,14 +43,14 @@ def normalize_image_specs(specs: Any) -> list[Any]:
     return result
 
 
-def build_image_asset(spec: Any, title: str, width: int = 1024, height: int = 768, seed: int = 42) -> Path:
+def build_image_asset(spec: Any, title: str, width: int = 1024, height: int = 768, seed: int = 42, allow_paid_inference: bool = False) -> Path:
     prompt = image_prompt(spec)
     actual_seed = spec.get("seed", seed) if isinstance(spec, dict) else seed
     return ImageEngine().build(
         title[:120],
         {"prompt": prompt, "seed": actual_seed, "style": spec.get("style") if isinstance(spec, dict) else None,
          "quality": spec.get("quality") if isinstance(spec, dict) else None,
-         "negative_prompt": spec.get("negative_prompt") if isinstance(spec, dict) else None},
+         "negative_prompt": spec.get("negative_prompt") if isinstance(spec, dict) else None,\n          "allow_paid_inference": bool(allow_paid_inference)},
         {"width": width, "height": height},
     )
 
