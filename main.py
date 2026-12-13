@@ -24,6 +24,8 @@ import json
 import logging
 import os
 import shutil
+import tempfile
+import zipfile
 import threading
 import time
 import uuid
@@ -47,7 +49,7 @@ from core.runtime import (
     safe_unlink,
 )
 from core.validator import ValidationError, Validator
-from schemas import CreationRequest, EngineType
+from schemas import CreationRequest, EngineType, WorkflowCreationRequest
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -309,6 +311,79 @@ def health() -> dict:
 @app.post("/api/v1/create")
 def create(request: CreationRequest, _: None = Depends(guard)) -> FileResponse:
     return _render_artifact(request.engine_type, request.title, request.data, request.theme, request.allow_paid_inference)
+
+
+@app.post("/api/v1/workflow-create")
+def workflow_create(req: WorkflowCreationRequest, _: None = Depends(guard)) -> FileResponse:
+    """Build up to six artifacts sequentially and return one verified ZIP bundle.
+
+    Each task retains the normal engine validation, concurrency limits, and
+    per-request paid-inference approval. Generated code is packaged, never run.
+    """
+    bundle_path: Path | None = None
+    staged_artifacts: list[Path] = []
+    manifest: dict[str, Any] = {
+        "workflow": "aurora-multi-artifact-v1",
+        "title": req.title,
+        "status": "completed",
+        "artifacts": [],
+    }
+    try:
+        bundle_path = Path(Validator.temp_path(".zip"))
+        with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for index, task in enumerate(req.tasks, start=1):
+                response = _render_artifact(
+                    task.engine_type,
+                    task.title,
+                    task.data,
+                    task.theme,
+                    task.allow_paid_inference,
+                )
+                artifact_path = Path(response.path)
+                staged_artifacts.append(artifact_path)
+                suffix = artifact_path.suffix or ".bin"
+                archive_name = f"{index:02d}_{make_slug(task.title)}{suffix}"
+                size = artifact_path.stat().st_size
+                archive.write(artifact_path, archive_name)
+                manifest["artifacts"].append({
+                    "index": index,
+                    "engine": task.engine_type,
+                    "title": task.title,
+                    "file": archive_name,
+                    "size_bytes": size,
+                    "paid_inference_approved": task.allow_paid_inference,
+                })
+            archive.writestr(
+                "manifest.json",
+                json.dumps(manifest, ensure_ascii=False, indent=2),
+            )
+        Validator.verify_file(str(bundle_path), ".zip", min_size_bytes=64)
+        final_path = OUTPUT_DIR / f"{make_slug(req.title)}_{uuid.uuid4().hex[:8]}.zip"
+        shutil.move(str(bundle_path), str(final_path))
+        bundle_path = None
+        return FileResponse(
+            path=final_path,
+            media_type="application/zip",
+            filename=final_path.name,
+            headers={
+                "X-Aurora-Engine": "workflow",
+                "X-Aurora-Artifact-Count": str(len(req.tasks)),
+                "X-Aurora-File-Size-Bytes": str(final_path.stat().st_size),
+            },
+            background=BackgroundTask(safe_unlink, final_path),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - keep failures sanitized at the API boundary
+        log.exception("Multi-artifact workflow failed")
+        raise HTTPException(
+            status_code=500,
+            detail="The creation workflow could not complete. No partial bundle was returned.",
+        ) from exc
+    finally:
+        safe_unlink(bundle_path)
+        for artifact_path in staged_artifacts:
+            safe_unlink(artifact_path)
 
 
 @app.post("/api/v1/smart-create")
