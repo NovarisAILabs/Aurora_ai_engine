@@ -639,7 +639,7 @@ def translate_file(
     source_language: str = Form("auto"),
     output_format: str = Form("docx"),
     include_original: bool = Form(False),
-    owner: str = Depends(guard),
+    _: str = Depends(guard),
 ) -> FileResponse:
     """Translate selectable text from TXT, DOCX or PDF and create a translated DOCX/PDF."""
     if output_format not in {"docx", "pdf"}:
@@ -663,7 +663,7 @@ def translate_file(
         "subtitle": "Translated document; source language " + translated["source_language"] + "; target language " + translated["target_language"] + "; provider " + translated["provider"],
         "sections": sections,
     }
-    return _render_artifact("document", title, blueprint, owner, allow_paid_inference=False)
+    return _render_artifact("document", title, blueprint, None, allow_paid_inference=False)
 
 @app.post("/api/v1/translate/batch")
 def translate_many(payload: TranslationBatchRequest, _: str = Depends(guard)) -> dict:
