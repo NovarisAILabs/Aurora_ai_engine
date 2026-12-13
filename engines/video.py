@@ -381,21 +381,11 @@ class VideoEngine:
         duration = min(10.0, max(1.0, duration))
         output_path: Path | None = None
         try:
-            import inspect
             from gradio_client import Client
 
-            # Gradio Client authentication was named hf_token in older releases
-            # and token in newer releases. Match the installed public signature.
-            client_parameters = inspect.signature(Client).parameters
-            if "token" in client_parameters:
-                auth_kwargs = {"token": token}
-            elif "hf_token" in client_parameters:
-                auth_kwargs = {"hf_token": token}
-            else:
-                raise ValidationError(
-                    "Installed gradio_client exposes neither token nor hf_token authentication."
-                )
-            client = Client(space, verbose=False, **auth_kwargs)
+            # gradio_client 1.x uses hf_token for Space authentication.
+            # The `token` keyword is not accepted by the installed client.
+            client = Client(space, hf_token=token, verbose=False)
             # Current Space app.py order: input_image, prompt, duration,
             # enhance_prompt, seed, randomize_seed, height, width.
             result = client.predict(
