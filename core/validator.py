@@ -37,7 +37,7 @@ class Validator:
             # OOXML containers are ZIP files starting with PK\x03\x04
             return head[:4] == b"PK\x03\x04"
         if ext == ".png":
-            return head == b"\\x89PNG\\r\\n\\x1a\\n"
+            return head == b"\x89PNG\r\n\x1a\n"
         if ext == ".pdf":
             return head.startswith(b"%PDF-")
         if ext == ".mp4":
