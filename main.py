@@ -44,7 +44,7 @@ from core.runtime import (
     resolve_output_dir,
     safe_unlink,
 )
-from core.validator import ValidationError
+from core.validator import ValidationError, Validator
 from schemas import CreationRequest, EngineType
 
 logging.basicConfig(
@@ -69,7 +69,7 @@ ENGINE_SPECS: Dict[str, tuple] = {
     "code": ("engines.code_app", "CodeAppEngine"),
 }
 # How many builds of each kind may run at once (protects small free-tier servers).
-ENGINE_CONCURRENCY = {"video": 1, "image": 3, "code": 3}
+ENGINE_CONCURRENCY = {"video": 1, "image": 3, "code": 2, "document": 1}
 DEFAULT_CONCURRENCY = 6
 
 ENGINES: Dict[str, Any] = {}
@@ -163,15 +163,14 @@ async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
     log.exception("Unhandled error on %s [%s]", request.url.path, request_id)
     return JSONResponse(
         status_code=500,
-        content={"detail": f"Internal error: {type(exc).__name__}: {exc}", "request_id": request_id},
+        content={"detail": "An internal server error occurred.", "request_id": request_id},
         headers={"X-Request-ID": request_id},
     )
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    # Never trust a client-supplied X-Forwarded-For value here. If a deployment
+    # needs proxy-aware limits, configure trusted proxy handling at its ingress.
     return request.client.host if request.client else "unknown"
 
 
@@ -232,7 +231,7 @@ def _render_artifact(
         log.exception("Engine '%s' failed", engine_type)
         safe_unlink(temp_path)
         safe_unlink(final_path)
-        raise HTTPException(status_code=500, detail=f"Engine error: {type(exc).__name__}: {exc}") from exc
+        raise HTTPException(status_code=500, detail="The selected engine could not complete this request.") from exc
     finally:
         slot.release()
 
@@ -266,7 +265,7 @@ def home() -> HTMLResponse:
 @app.get("/health")
 def health() -> dict:
     return {
-        "status": "ok" if ENGINES else "degraded",
+        "status": "ok" if all(name in ENGINES for name in ("spreadsheet", "presentation", "document", "design", "image")) else "degraded",
         "service": "AURORA Creation Engine",
         "version": VERSION,
         "engines": sorted(ENGINES.keys()),
