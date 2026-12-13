@@ -34,7 +34,7 @@ class PresentationEngine:
         for idx, slide_spec in enumerate(slides, start=1):
             if not isinstance(slide_spec, dict):
                 raise ValidationError(f"Slide {idx} is not a valid object")
-            self._content_slide(prs, slide_spec, palette, allow_paid_inference=allow_paid_inference)
+            self._content_slide(prs, slide_spec, palette, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
 
         if stats["count"] > 0:
             self._stats_slide(prs, stats, palette)
@@ -81,7 +81,7 @@ class PresentationEngine:
 
         visual_spec = image_spec_for(spec)
         if visual_spec:
-            visual_path = build_image_asset(visual_spec, heading, 1280, 720, allow_paid_inference=bool(data.get("allow_paid_inference", False)))
+            visual_path = build_image_asset(visual_spec, heading, 1280, 720, allow_paid_inference=allow_paid_inference)
             try:
                 body.left = Inches(0.7)
                 body.top = Inches(1.55)
