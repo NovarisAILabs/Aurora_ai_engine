@@ -16,6 +16,8 @@ def test_health_lists_engines():
     body = client.get("/health").json()
     assert "spreadsheet" in body["engines"]
     assert isinstance(body["unavailable"], dict)
+    assert body["workflow_create"] is True
+    assert body["missing_engines"] == []
 
 
 def test_readiness_reports_all_required_engines():
@@ -202,3 +204,11 @@ def test_local_image_to_video_rejects_when_renderer_is_busy(monkeypatch):
     assert response.status_code == 503
     assert response.headers["retry-after"] == "10"
     assert "renderer is busy" in response.json()["detail"]
+
+
+def test_health_disables_workflow_when_required_engine_is_missing(monkeypatch):
+    monkeypatch.delitem(main.ENGINES, "video")
+    body = client.get("/health").json()
+    assert body["status"] == "degraded"
+    assert body["workflow_create"] is False
+    assert body["missing_engines"] == ["video"]
