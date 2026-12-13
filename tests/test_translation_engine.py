@@ -80,7 +80,7 @@ def test_auto_detection_fallback_allows_provider_to_detect_short_text(monkeypatc
     })
     result = engine.translate_text("Hi", "es", "auto")
     assert result["translated_text"] == "Hola"
-    assert result["source_language_detection"]["method"] == "provider-fallback"
+    assert result["source_language_detection"]["method"] == "google-translation-provider"
 
 
 def test_azure_translator_adapter_uses_target_and_region(monkeypatch):
