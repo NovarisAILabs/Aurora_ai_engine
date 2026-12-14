@@ -55,6 +55,7 @@ from core.object_storage import S3ArtifactStore
 from core.agent_approvals import AgentApprovalStore
 from core.webhooks import WebhookStore, deliver_one
 from core.postgres_webhooks import PostgresWebhookStore
+from core.postgres_agents import PostgresAgentStore
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
@@ -93,7 +94,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -159,10 +160,22 @@ else:
         migrated_webhooks = WEBHOOK_STORE.migrate_from(LEGACY_WEBHOOK_DB)
         if any(migrated_webhooks.values()):
             log.info("Migrated legacy webhook state: %s", migrated_webhooks)
-AGENT_APPROVALS = AgentApprovalStore(
-    STATE_DIR / "agent_approvals.sqlite3",
-    retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
-)
+if JOB_BACKEND == "postgres":
+    AGENT_APPROVALS = PostgresAgentStore(
+        SHARED_DATABASE_URL,
+        retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
+    )
+    AGENT_APPROVALS_MIGRATION_KEY = "sqlite-agent-approvals-to-postgres-v1"
+    LEGACY_AGENT_APPROVAL_DB = STATE_DIR / "agent_approvals.sqlite3"
+    if not JOB_STORE.migration_completed(AGENT_APPROVALS_MIGRATION_KEY):
+        migrated_agents = AGENT_APPROVALS.migrate_from_sqlite(LEGACY_AGENT_APPROVAL_DB)
+        JOB_STORE.mark_migration_completed(AGENT_APPROVALS_MIGRATION_KEY, migrated_agents)
+        log.info("Migrated legacy agent approvals to PostgreSQL: %s", migrated_agents)
+else:
+    AGENT_APPROVALS = AgentApprovalStore(
+        STATE_DIR / "agent_approvals.sqlite3",
+        retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
+    )
 WEBHOOK_STOP = threading.Event()
 WEBHOOK_THREAD: threading.Thread | None = None
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, min(8, env_int("AURORA_JOB_WORKERS", 2))))
@@ -912,6 +925,11 @@ def get_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
     if record.get("job_id"):
         record["job_status_url"] = f"/api/v1/jobs/{record['job_id']}"
         record["job_download_url"] = f"/api/v1/jobs/{record['job_id']}/download"
+        if JOB_BACKEND == "postgres" and hasattr(AGENT_APPROVALS, "sync_job_status"):
+            AGENT_APPROVALS.sync_job_status(approval_id, JOB_STORE.get(owner, record["job_id"]))
+            record = AGENT_APPROVALS.get(owner, approval_id) or record
+            record["job_status_url"] = f"/api/v1/jobs/{record['job_id']}"
+            record["job_download_url"] = f"/api/v1/jobs/{record['job_id']}/download"
     return record
 
 
