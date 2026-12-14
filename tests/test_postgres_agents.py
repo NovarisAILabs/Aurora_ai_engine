@@ -19,7 +19,6 @@ def test_postgres_agent_store_requires_database_before_connecting():
         PostgresAgentStore("")
 
 
-@pytest.mark.integration
 def test_postgres_agent_approval_journal_persists_and_isolates_tenants():
     url = os.getenv("AURORA_TEST_POSTGRES_URL")
     if not url:
