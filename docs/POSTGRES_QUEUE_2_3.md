@@ -1,4 +1,4 @@
-# Shared PostgreSQL and durable agent runtime (2.4)
+# Shared PostgreSQL and multi-step agent runtime (2.5)
 
 This release adds an opt-in shared job runtime. SQLite remains the default. PostgreSQL is selected explicitly and requires a shared PostgreSQL database plus S3-compatible object storage (AWS S3, Cloudflare R2, or MinIO).
 
@@ -7,11 +7,11 @@ This release adds an opt-in shared job runtime. SQLite remains the default. Post
 - `core/postgres_jobs.py`: tenant-digested queue, advisory-lock admission, atomic `FOR UPDATE SKIP LOCKED` claims, worker lease tokens/fencing, heartbeat and terminal lease-expiry handling.
 - `core/postgres_webhooks.py`: PostgreSQL subscription store and retryable delivery outbox. Job completion/failure/cancellation lifecycle events are inserted into the same PostgreSQL transaction as the job state change.
 - `core/object_storage.py`: S3-compatible artifact upload/download/delete with tenant/job-scoped keys and prefix traversal guards.
-- `core/postgres_agents.py`: shared tenant-scoped agent approvals, task state, durable step journal, lifecycle event history, legacy approval migration, and queued-task cancellation. The first journaled execution step delegates to the existing creation job queue.
-- `main.py` and `worker.py`: explicit backend selection; both API and standalone worker use the same selected store. Job download endpoints retrieve shared objects into temporary response files and clean them after sending.
+- `core/postgres_agents.py` and `core/postgres_agent_workflows.py`: shared tenant-scoped approvals, durable step journal, event history, per-step human checkpoints, lease claims/fencing, bounded output references, and safe cancellation.
+- `core/agent_executor.py`: allowlisted multi-step executor for deterministic math, education, business-metrics and supplied-knowledge support tools. It resolves references to earlier step outputs and never runs arbitrary code.\n- `main.py` and `worker.py`: explicit backend selection; the standalone worker runs both the creation-job worker and the PostgreSQL agent-step worker. Job download endpoints retrieve shared objects into temporary response files and clean them after sending.
 - PostgreSQL integration tests exercise independent worker processes, lease fencing, tenant isolation, atomic webhook events, and object-storage handoff.
 
-## Configuration
+## Multi-step agent worker settings\n\nThe standalone worker starts an agent-step worker automatically in PostgreSQL mode. Optional settings: `AURORA_AGENT_WORKER_CONCURRENCY` (default 2), `AURORA_AGENT_WORKER_LEASE_SECONDS` (default 120), and `AURORA_AGENT_WORKER_POLL_SECONDS` (default 1). Expired agent-step leases fail closed and are not automatically replayed, because a worker may have completed an operation before losing its lease.\n\n## Configuration
 
 Keep the default SQLite mode unless you have provisioned and tested shared services.
 
@@ -40,7 +40,7 @@ The migration is idempotent for row IDs, but it is not a substitute for a tested
 
 - PostgreSQL queue and webhook state are shared across API/worker hosts; generated artifacts are stored in shared object storage.
 - In PostgreSQL mode, agent approval/task records and their execution-step journal are shared across API replicas. Legacy SQLite approvals are migrated once using the shared migration marker. SQLite mode remains unchanged.
-- The current durable agent executor journals one bounded `creation_job` handoff and derives its running/terminal state from the shared creation queue. It is not yet a general multi-step autonomous tool runner; arbitrary code execution and unapproved external side effects remain unsupported.
+- Multi-step agent workflows are submitted at `POST /api/v1/agents/workflows`, initially paused for explicit task approval, then executed one allowlisted step at a time by the separate worker. Steps can reference earlier outputs with `{"$ref": 1}` or a bounded nested path such as `{"$ref": 1, "path": ["mean"]}`.\n- A step marked `requires_approval: true` pauses the workflow until the owner calls `POST /api/v1/agents/tasks/{task_id}/steps/{ordinal}/approve`; rejection stops the remaining workflow. `GET /api/v1/agents/tasks/{task_id}` returns step states, outputs and event history.\n- The current allowlist includes deterministic math, education lesson/quiz, caller-supplied business metrics and caller-supplied support knowledge. Research and translation provider calls, arbitrary code, external account actions, outbound side effects and paid inference are deliberately excluded.\n- Agent workflows require PostgreSQL mode and a running standalone worker configured with the same database. SQLite remains supported for the existing approval-gated artifact job flow, but does not run multi-step agent workflows.
 - A lease expiry is terminal; no automatic replay is attempted because provider work may already have incurred cost.
 - No credentials, database, bucket, or production resources are provisioned by this code change. SQLite remains active until the operator explicitly selects PostgreSQL and supplies valid service configuration.
 - The webhook dispatcher can run on multiple API replicas; row-level locking prevents two dispatchers from claiming the same due delivery concurrently.

@@ -55,7 +55,7 @@ from core.object_storage import S3ArtifactStore
 from core.agent_approvals import AgentApprovalStore
 from core.webhooks import WebhookStore, deliver_one
 from core.postgres_webhooks import PostgresWebhookStore
-from core.postgres_agents import PostgresAgentStore
+from core.postgres_agent_workflows import PostgresWorkflowAgentStore
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
@@ -82,7 +82,7 @@ from core.runtime import (
 from core.validator import ValidationError, Validator
 from schemas import (
     AgentPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
-    AgentTaskSubmissionRequest, WebhookSubscriptionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
+    AgentTaskSubmissionRequest, AgentWorkflowSubmissionRequest, WebhookSubscriptionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
     ResearchSearchRequest, SpeechRequest, SupportAnswerRequest, TranslationBatchRequest,
     TranslationDocumentRequest, TranslationRequest, WorkflowCreationRequest,
 )
@@ -94,7 +94,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -161,7 +161,7 @@ else:
         if any(migrated_webhooks.values()):
             log.info("Migrated legacy webhook state: %s", migrated_webhooks)
 if JOB_BACKEND == "postgres":
-    AGENT_APPROVALS = PostgresAgentStore(
+    AGENT_APPROVALS = PostgresWorkflowAgentStore(
         SHARED_DATABASE_URL,
         retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
     )
@@ -902,6 +902,24 @@ def agents_plan(payload: AgentPlanRequest, _: str = Depends(guard)) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/v1/agents/workflows", status_code=202)
+def submit_agent_workflow(payload: AgentWorkflowSubmissionRequest, owner: str = Depends(guard)) -> dict:
+    """Create a durable multi-step proposal; no step runs before explicit approval."""
+    if JOB_BACKEND != "postgres" or not hasattr(AGENT_APPROVALS, "create_workflow"):
+        raise HTTPException(status_code=503, detail="Multi-step agent workflows require the configured PostgreSQL shared runtime.")
+    if JOB_DISPATCH_MODE != "external":
+        raise HTTPException(status_code=503, detail="Multi-step agent workflows require the separate worker in external dispatch mode.")
+    steps = [step.model_dump(mode="json") for step in payload.steps]
+    try:
+        approval = AGENT_APPROVALS.create_workflow(owner, payload.goal, steps)
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
+    approval["approval_url"] = f"/api/v1/agents/tasks/{approval['approval_id']}"
+    approval["approve_url"] = f"/api/v1/agents/tasks/{approval['approval_id']}/approve"
+    approval["notice"] = "This workflow is paused. Review every step and explicitly approve it before execution."
+    return approval
+
+
 @app.post("/api/v1/agents/tasks", status_code=202)
 def submit_agent_task(payload: AgentTaskSubmissionRequest, owner: str = Depends(guard)) -> dict:
     """Create a tenant-owned proposal; no worker starts before explicit approval."""
@@ -942,9 +960,16 @@ def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
         if existing is None:
             raise HTTPException(status_code=404, detail="Agent approval not found.")
         raise HTTPException(status_code=409, detail=f"Approval is already {existing['state']} or no longer pending.")
+    request_data = record["request"]
+    if isinstance(request_data, dict) and "agent_workflow" in request_data:
+        result = AGENT_APPROVALS.start_workflow(approval_id, request_data["agent_workflow"])
+        if result is None:
+            raise HTTPException(status_code=409, detail="The approved workflow could not be started.")
+        return {"approval_id": approval_id, "state": result["state"],
+                "steps": result.get("steps", []),
+                "notice": "Workflow approved. Each step runs through the bounded internal tool registry; approval checkpoints pause execution."}
     job_id = None
     try:
-        request_data = record["request"]
         engine_label = "workflow" if request_data.get("job_type") == "workflow" else str(request_data.get("engine_type"))
         job_id = JOB_STORE.create(owner, request_data, str(request_data.get("title") or record["goal"]), engine_label)
         AGENT_APPROVALS.mark_submitted(approval_id, job_id)
@@ -965,6 +990,28 @@ def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
             "notice": "Approval accepted. Paid inference remains disabled for this agent workflow."}
 
 
+@app.post("/api/v1/agents/tasks/{approval_id}/steps/{ordinal}/approve")
+def approve_agent_step(approval_id: str, ordinal: int, owner: str = Depends(guard)) -> dict:
+    if JOB_BACKEND != "postgres" or not hasattr(AGENT_APPROVALS, "approve_workflow_step"):
+        raise HTTPException(status_code=503, detail="Step checkpoints require the PostgreSQL shared runtime.")
+    if ordinal < 1 or ordinal > 12:
+        raise HTTPException(status_code=422, detail="Step ordinal must be between 1 and 12.")
+    if not AGENT_APPROVALS.approve_workflow_step(owner, approval_id, ordinal):
+        raise HTTPException(status_code=409, detail="This step is not waiting for your approval.")
+    return {"approval_id": approval_id, "step": ordinal, "state": "queued"}
+
+
+@app.post("/api/v1/agents/tasks/{approval_id}/steps/{ordinal}/reject")
+def reject_agent_step(approval_id: str, ordinal: int, owner: str = Depends(guard)) -> dict:
+    if JOB_BACKEND != "postgres" or not hasattr(AGENT_APPROVALS, "reject_workflow_step"):
+        raise HTTPException(status_code=503, detail="Step checkpoints require the PostgreSQL shared runtime.")
+    if ordinal < 1 or ordinal > 12:
+        raise HTTPException(status_code=422, detail="Step ordinal must be between 1 and 12.")
+    if not AGENT_APPROVALS.reject_workflow_step(owner, approval_id, ordinal):
+        raise HTTPException(status_code=409, detail="This workflow is not waiting for step approval.")
+    return {"approval_id": approval_id, "step": ordinal, "state": "rejected"}
+
+
 @app.post("/api/v1/agents/tasks/{approval_id}/cancel")
 def cancel_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
     """Cancel a queued PostgreSQL-backed agent task before its worker claims it."""
@@ -973,6 +1020,10 @@ def cancel_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
     record = AGENT_APPROVALS.get(owner, approval_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Agent task not found.")
+    if isinstance(record.get("request"), dict) and "agent_workflow" in record["request"]:
+        if not AGENT_APPROVALS.cancel_workflow(owner, approval_id):
+            raise HTTPException(status_code=409, detail="The workflow is running or has reached a terminal state.")
+        return {"approval_id": approval_id, "state": "cancelled"}
     if record.get("job_id"):
         if not JOB_STORE.cancel(owner, record["job_id"]):
             raise HTTPException(status_code=409, detail="The task is already running or has reached a terminal state.")

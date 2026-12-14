@@ -188,6 +188,40 @@ class TranslationDocumentRequest(BaseModel):
     include_original: bool = False
 
 
+AGENT_WORKFLOW_ACTIONS = Literal[
+    "aurora.math.evaluate", "aurora.math.summarize",
+    "aurora.education.lesson", "aurora.education.quiz",
+    "aurora.business.metrics", "aurora.support.answer",
+]
+
+
+class AgentWorkflowStepRequest(BaseModel):
+    """One allowlisted, side-effect-free internal operation in an agent workflow."""
+    action: AGENT_WORKFLOW_ACTIONS
+    input: Dict[str, Any] = Field(default_factory=dict)
+    requires_approval: bool = False
+
+    @model_validator(mode="after")
+    def limit_input_size(self):
+        size = len(json.dumps(self.input, ensure_ascii=False).encode("utf-8"))
+        if size > 100_000:
+            raise ValueError("Agent step input exceeds the 100 KB limit.")
+        return self
+
+
+class AgentWorkflowSubmissionRequest(BaseModel):
+    """A durable sequence of bounded internal tool calls."""
+    goal: str = Field(min_length=1, max_length=1000)
+    steps: List[AgentWorkflowStepRequest] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def limit_workflow_size(self):
+        size = len(json.dumps(self.model_dump(mode="json"), ensure_ascii=False).encode("utf-8"))
+        if size > 500_000:
+            raise ValueError("Agent workflow exceeds the 500 KB limit.")
+        return self
+
+
 class AgentTaskSubmissionRequest(BaseModel):
     """A bounded creation job that cannot start until its tenant approves it."""
     goal: str = Field(min_length=1, max_length=1000)
