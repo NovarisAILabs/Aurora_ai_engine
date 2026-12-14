@@ -573,3 +573,63 @@ def test_global_build_admission_rejects_over_capacity(monkeypatch):
     assert response.status_code == 503
     assert response.headers["retry-after"] == "10"
     assert "build capacity" in response.json()["detail"].lower()
+
+
+
+def test_intelligent_agent_planner_builds_math_dependency_chain():
+    from core.agent_workflow_planner import plan_workflow
+    plan = plan_workflow("Calculate 25 * 4 and summarize the statistics")
+    assert plan["status"] == "ready_for_review"
+    assert plan["planner"]["provider"] == "local"
+    assert plan["planner"]["uses_hosted_inference"] is False
+    assert [step["action"] for step in plan["steps"]] == [
+        "aurora.math.evaluate", "aurora.math.summarize"
+    ]
+    assert plan["steps"][1]["input"] == {"values": [{"$ref": 1}]}
+    assert plan["execution"] == {
+        "submitted": False, "started": False, "approval_required": True
+    }
+
+
+def test_intelligent_agent_planner_routes_education_requests():
+    from core.agent_workflow_planner import plan_workflow
+    lesson = plan_workflow("Teach me photosynthesis")
+    quiz = plan_workflow("Create a quiz about fractions")
+    assert lesson["steps"][0]["action"] == "aurora.education.lesson"
+    assert lesson["steps"][0]["input"]["topic"] == "photosynthesis"
+    assert quiz["steps"][0]["action"] == "aurora.education.quiz"
+    assert quiz["steps"][0]["input"]["topic"] == "fractions"
+
+
+def test_intelligent_agent_planner_requests_missing_context_instead_of_guessing():
+    from core.agent_workflow_planner import plan_workflow
+    support = plan_workflow("Answer this customer support question")
+    metrics = plan_workflow("Analyze business metrics")
+    assert support["status"] == "needs_input"
+    assert set(support["missing_information"]) == {"question", "knowledge"}
+    assert metrics["status"] == "needs_input"
+    assert metrics["missing_information"] == ["metrics"]
+    assert support["steps"] == [] and metrics["steps"] == []
+
+
+def test_intelligent_agent_planner_uses_only_executor_allowlist():
+    from core.agent_workflow_planner import plan_workflow
+    plan = plan_workflow("Calculate 8 / 2")
+    allowed = set(plan["limits"]["allowed_actions"])
+    assert all(step["action"] in allowed for step in plan["steps"])
+    assert plan["limits"]["arbitrary_code"] is False
+    assert plan["limits"]["external_side_effects"] is False
+    assert plan["limits"]["paid_inference"] is False
+
+
+def test_intelligent_agent_planner_validates_context_and_goal_limits():
+    from core.agent_workflow_planner import plan_workflow
+    import pytest
+    with pytest.raises(ValueError, match="1-1000"):
+        plan_workflow(" ")
+    with pytest.raises(ValueError, match="1-1000"):
+        plan_workflow("x" * 1001)
+    with pytest.raises(ValueError, match="JSON object"):
+        plan_workflow("Analyze metrics", ["not", "an", "object"])
+    with pytest.raises(ValueError, match="100 KB"):
+        plan_workflow("Analyze metrics", {"large": "x" * 110_000})
