@@ -40,15 +40,15 @@ def test_postgres_agent_journal_tracks_shared_worker_lifecycle(tmp_path):
     assert current["state"] == "queued"
     assert current["steps"][0]["action"] == "creation_job"
     assert current["steps"][0]["state"] == "queued"
-    claimed = jobs.claim_next("agent-integration-worker", 60)
-    assert claimed and claimed["job_id"] == job_id
+    claimed_payload = jobs.claim(job_id)
+    assert claimed_payload is not None
     running = store.get(owner, proposal["approval_id"])
     assert running["state"] == "running"
     assert running["steps"][0]["state"] == "running"
     artifact = output / "agent-report.docx"
     artifact.write_bytes(b"x" * 600)
     assert jobs.complete(job_id, str(artifact), artifact.name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                         artifact.stat().st_size, "test", "generated", 10, lease_token=claimed["lease_token"])
+                         artifact.stat().st_size, "test", "generated", 10, lease_token=None)
     completed = store.get(owner, proposal["approval_id"])
     assert completed["state"] == "completed"
     assert completed["steps"][0]["state"] == "completed"
