@@ -233,7 +233,7 @@ def test_math_summary_and_safe_formula_endpoints():
 
 
 def test_release_version_is_current():
-    assert client.get("/health").json()["version"] == "2.6.0"
+    assert client.get("/health").json()["version"] == "2.7.0"
 
 
 def test_provider_registry_is_exposed_without_secrets(monkeypatch):
@@ -531,7 +531,7 @@ def test_mcp_initialize_and_tools_list():
         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
     })
     assert initialized.status_code == 200
-    assert initialized.json()["result"]["serverInfo"]["version"] == "2.6.0"
+    assert initialized.json()["result"]["serverInfo"]["version"] == "2.7.0"
     listed = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert listed.status_code == 200
     names = {tool["name"] for tool in listed.json()["result"]["tools"]}
