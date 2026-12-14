@@ -39,6 +39,30 @@ def _extract_topic(goal: str, patterns: tuple[str, ...]) -> str | None:
                 return topic
     return None
 
+def _validate_planned_payload(action: str, payload: dict[str, Any], ordinal: int) -> None:
+    """Validate payload contracts while allowing references to earlier step outputs."""
+    def replace_refs(value: Any) -> Any:
+        if isinstance(value, list):
+            return [replace_refs(item) for item in value]
+        if isinstance(value, dict):
+            if "$ref" in value:
+                if set(value) - {"$ref", "path"}:
+                    raise ValueError("Workflow references may contain only $ref and path.")
+                ref = value.get("$ref")
+                if isinstance(ref, bool) or not isinstance(ref, int) or ref < 1 or ref >= ordinal:
+                    raise ValueError("Workflow references must point to an earlier step.")
+                path = value.get("path", [])
+                if not isinstance(path, list) or len(path) > 8 or any(
+                    not isinstance(part, (str, int)) or isinstance(part, bool) for part in path
+                ):
+                    raise ValueError("Workflow reference paths must contain at most 8 string or integer parts.")
+                return 0.0
+            return {key: replace_refs(item) for key, item in value.items()}
+        return value
+
+    _validate_tool_input(action, replace_refs(payload))
+
+
 def plan_workflow(goal: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
     """Create a validated workflow proposal; this function never executes it."""
     normalized = str(goal or "").strip()
@@ -131,10 +155,10 @@ def plan_workflow(goal: str, context: dict[str, Any] | None = None) -> dict[str,
         raise ValueError("Planned workflow exceeds the 12-step limit.")
     # Ensure every action is still in the live executor allowlist and every
     # payload passes the same contract the worker will enforce at execution.
-    for step in steps:
+    for ordinal, step in enumerate(steps, start=1):
         if step["action"] not in ALLOWED_WORKFLOW_TOOLS:
             raise ValueError("Planner selected an action that is not enabled for execution.")
-        _validate_tool_input(step["action"], step["input"])
+        _validate_planned_payload(step["action"], step["input"], ordinal)
 
     status = "ready_for_review" if steps and not missing else "needs_input"
     return {
