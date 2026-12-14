@@ -6,7 +6,8 @@ This release adds an opt-in shared job runtime. SQLite remains the default. Post
 
 - `core/postgres_jobs.py`: tenant-digested queue, advisory-lock admission, atomic `FOR UPDATE SKIP LOCKED` claims, worker lease tokens/fencing, heartbeat and terminal lease-expiry handling.
 - `core/postgres_webhooks.py`: PostgreSQL subscription store and retryable delivery outbox. Job completion/failure/cancellation lifecycle events are inserted into the same PostgreSQL transaction as the job state change.
-- `core/object_storage.py`: S3-compatible artifact upload/download/delete with tenant/job-scoped keys and prefix traversal guards.\n- `core/postgres_agents.py`: shared tenant-scoped agent approvals, task state, durable step journal, lifecycle event history, legacy approval migration, and queued-task cancellation. The first journaled execution step delegates to the existing creation job queue.
+- `core/object_storage.py`: S3-compatible artifact upload/download/delete with tenant/job-scoped keys and prefix traversal guards.
+- `core/postgres_agents.py`: shared tenant-scoped agent approvals, task state, durable step journal, lifecycle event history, legacy approval migration, and queued-task cancellation. The first journaled execution step delegates to the existing creation job queue.
 - `main.py` and `worker.py`: explicit backend selection; both API and standalone worker use the same selected store. Job download endpoints retrieve shared objects into temporary response files and clean them after sending.
 - PostgreSQL integration tests exercise independent worker processes, lease fencing, tenant isolation, atomic webhook events, and object-storage handoff.
 
@@ -38,7 +39,8 @@ The migration is idempotent for row IDs, but it is not a substitute for a tested
 ## Safety and remaining boundaries
 
 - PostgreSQL queue and webhook state are shared across API/worker hosts; generated artifacts are stored in shared object storage.
-- In PostgreSQL mode, agent approval/task records and their execution-step journal are shared across API replicas. Legacy SQLite approvals are migrated once using the shared migration marker. SQLite mode remains unchanged.\n- The current durable agent executor journals one bounded `creation_job` handoff and derives its running/terminal state from the shared creation queue. It is not yet a general multi-step autonomous tool runner; arbitrary code execution and unapproved external side effects remain unsupported.
+- In PostgreSQL mode, agent approval/task records and their execution-step journal are shared across API replicas. Legacy SQLite approvals are migrated once using the shared migration marker. SQLite mode remains unchanged.
+- The current durable agent executor journals one bounded `creation_job` handoff and derives its running/terminal state from the shared creation queue. It is not yet a general multi-step autonomous tool runner; arbitrary code execution and unapproved external side effects remain unsupported.
 - A lease expiry is terminal; no automatic replay is attempted because provider work may already have incurred cost.
 - No credentials, database, bucket, or production resources are provisioned by this code change. SQLite remains active until the operator explicitly selects PostgreSQL and supplies valid service configuration.
 - The webhook dispatcher can run on multiple API replicas; row-level locking prevents two dispatchers from claiming the same due delivery concurrently.
