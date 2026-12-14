@@ -289,6 +289,8 @@ class PostgresJobStore:
                     attempts=attempts+1,lease_token=NULL,lease_owner='inline',lease_expires_at=NULL
                 WHERE job_id=%s AND state='queued' RETURNING request_json
             """, (now, job_id)).fetchone()
+            if row:
+                self._sync_agent_task(db, job_id, "running", worker_id="inline")
         if not row:
             return None
         payload = row["request_json"]
