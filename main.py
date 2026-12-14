@@ -965,6 +965,21 @@ def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
             "notice": "Approval accepted. Paid inference remains disabled for this agent workflow."}
 
 
+@app.post("/api/v1/agents/tasks/{approval_id}/cancel")
+def cancel_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
+    """Cancel a queued PostgreSQL-backed agent task before its worker claims it."""
+    if not hasattr(AGENT_APPROVALS, "cancel"):
+        raise HTTPException(status_code=503, detail="Durable agent cancellation requires the PostgreSQL shared runtime.")
+    record = AGENT_APPROVALS.get(owner, approval_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Agent task not found.")
+    if record.get("job_id") and not JOB_STORE.cancel(owner, record["job_id"]):
+        raise HTTPException(status_code=409, detail="The task is already running or has reached a terminal state.")
+    if not AGENT_APPROVALS.cancel(owner, approval_id):
+        raise HTTPException(status_code=409, detail="The task can no longer be cancelled.")
+    return {"approval_id": approval_id, "state": "cancelled"}
+
+
 @app.post("/api/v1/agents/tasks/{approval_id}/reject")
 def reject_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
     if not AGENT_APPROVALS.reject(owner, approval_id):
