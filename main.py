@@ -50,8 +50,11 @@ from core.evaluation import run_evaluations
 from core.platform_readiness import platform_readiness
 from core.mcp_server import TOOLS as MCP_TOOLS, handle_message as handle_mcp_message
 from core.jobs import JobStore
+from core.postgres_jobs import PostgresJobStore
+from core.object_storage import S3ArtifactStore
 from core.agent_approvals import AgentApprovalStore
 from core.webhooks import WebhookStore, deliver_one
+from core.postgres_webhooks import PostgresWebhookStore
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
@@ -90,7 +93,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -116,22 +119,50 @@ purge_stale(
     ),
 )
 STATE_DIR = Path(os.getenv("AURORA_STATE_DIR", str(OUTPUT_DIR / ".state"))).expanduser()
-JOB_STORE = JobStore(
-    STATE_DIR / "creation_jobs.sqlite3",
-    OUTPUT_DIR,
-    retention_hours=env_int("AURORA_JOB_RETENTION_HOURS", 24),
-)
+JOB_BACKEND = os.getenv("AURORA_JOB_BACKEND", "sqlite").strip().lower()
+if JOB_BACKEND not in {"sqlite", "postgres"}:
+    raise RuntimeError("AURORA_JOB_BACKEND must be 'sqlite' or 'postgres'.")
+WEBHOOK_ALLOWED_HOSTS = {host.strip().lower() for host in os.getenv("AURORA_WEBHOOK_ALLOWED_HOSTS", "").split(",") if host.strip()}
+SQLITE_JOB_DB = STATE_DIR / "creation_jobs.sqlite3"
+LEGACY_WEBHOOK_DB = STATE_DIR / "webhooks.sqlite3"
+if JOB_BACKEND == "postgres":
+    SHARED_DATABASE_URL = os.getenv("AURORA_SHARED_DATABASE_URL", "").strip()
+    if not SHARED_DATABASE_URL:
+        raise RuntimeError("AURORA_SHARED_DATABASE_URL is required when AURORA_JOB_BACKEND=postgres.")
+    OBJECT_STORE = S3ArtifactStore.from_env()
+    JOB_STORE = PostgresJobStore(
+        SHARED_DATABASE_URL, OUTPUT_DIR,
+        retention_hours=env_int("AURORA_JOB_RETENTION_HOURS", 24),
+        artifact_store=OBJECT_STORE,
+    )
+    WEBHOOK_STORE = PostgresWebhookStore(SHARED_DATABASE_URL, allowed_hosts=WEBHOOK_ALLOWED_HOSTS)
+    SQLITE_STATE_MIGRATION_KEY = "sqlite-state-to-postgres-v1"
+    SQLITE_STATE_PRESENT = SQLITE_JOB_DB.exists() or LEGACY_WEBHOOK_DB.exists()
+    if SQLITE_STATE_PRESENT and not JOB_STORE.migration_completed(SQLITE_STATE_MIGRATION_KEY):
+        if os.getenv("AURORA_MIGRATE_SQLITE_STATE", "false").strip().lower() not in {"1", "true", "yes"}:
+            raise RuntimeError("SQLite state exists. Set AURORA_MIGRATE_SQLITE_STATE=true for the one-time migration before enabling PostgreSQL.")
+        migrated_jobs = JOB_STORE.migrate_from_sqlite(SQLITE_JOB_DB) if SQLITE_JOB_DB.exists() else {"jobs": 0, "completed": 0, "failed_running": 0}
+        migrated_webhooks = WEBHOOK_STORE.migrate_from(SQLITE_JOB_DB) if SQLITE_JOB_DB.exists() else {"subscriptions": 0, "deliveries": 0}
+        legacy_hooks = WEBHOOK_STORE.migrate_from(LEGACY_WEBHOOK_DB) if LEGACY_WEBHOOK_DB.exists() else {"subscriptions": 0, "deliveries": 0}
+        JOB_STORE.mark_migration_completed(SQLITE_STATE_MIGRATION_KEY, {
+            "jobs": migrated_jobs, "webhooks": migrated_webhooks, "legacy_webhooks": legacy_hooks,
+        })
+        log.info("Migrated SQLite state: jobs=%s webhooks=%s legacy_webhooks=%s",
+                 migrated_jobs, migrated_webhooks, legacy_hooks)
+else:
+    JOB_STORE = JobStore(
+        SQLITE_JOB_DB, OUTPUT_DIR,
+        retention_hours=env_int("AURORA_JOB_RETENTION_HOURS", 24),
+    )
+    WEBHOOK_STORE = WebhookStore(SQLITE_JOB_DB, allowed_hosts=WEBHOOK_ALLOWED_HOSTS)
+    if LEGACY_WEBHOOK_DB.exists():
+        migrated_webhooks = WEBHOOK_STORE.migrate_from(LEGACY_WEBHOOK_DB)
+        if any(migrated_webhooks.values()):
+            log.info("Migrated legacy webhook state: %s", migrated_webhooks)
 AGENT_APPROVALS = AgentApprovalStore(
     STATE_DIR / "agent_approvals.sqlite3",
     retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
 )
-WEBHOOK_ALLOWED_HOSTS = {host.strip().lower() for host in os.getenv("AURORA_WEBHOOK_ALLOWED_HOSTS", "").split(",") if host.strip()}
-WEBHOOK_STORE = WebhookStore(STATE_DIR / "creation_jobs.sqlite3", allowed_hosts=WEBHOOK_ALLOWED_HOSTS)
-LEGACY_WEBHOOK_DB = STATE_DIR / "webhooks.sqlite3"
-if LEGACY_WEBHOOK_DB.exists():
-    migrated_webhooks = WEBHOOK_STORE.migrate_from(LEGACY_WEBHOOK_DB)
-    if any(migrated_webhooks.values()):
-        log.info("Migrated legacy webhook state: %s", migrated_webhooks)
 WEBHOOK_STOP = threading.Event()
 WEBHOOK_THREAD: threading.Thread | None = None
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=max(1, min(8, env_int("AURORA_JOB_WORKERS", 2))))
@@ -1349,8 +1380,19 @@ def download_creation_job(job_id: str, owner: str = Depends(guard)) -> FileRespo
         if existing["state"] != "completed":
             raise HTTPException(status_code=409, detail=f"Creation job is {existing['state']}.")
         raise HTTPException(status_code=410, detail="The generated artifact is no longer available.")
+    artifact_path = record.get("result_path")
+    if record.get("object_key"):
+        if not getattr(JOB_STORE, "artifact_store", None):
+            raise HTTPException(status_code=503, detail="Shared artifact storage is unavailable.")
+        artifact_path = str(OUTPUT_DIR / ("download-" + uuid.uuid4().hex + ".bin"))
+        try:
+            JOB_STORE.artifact_store.download_file(record["object_key"], artifact_path)
+        except Exception as exc:
+            safe_unlink(Path(artifact_path))
+            log.exception("Could not retrieve shared job artifact [%s]", job_id)
+            raise HTTPException(status_code=503, detail="The generated artifact is temporarily unavailable.") from exc
     return FileResponse(
-        path=record["result_path"],
+        path=artifact_path,
         media_type=record["media_type"] or "application/octet-stream",
         filename=record["filename"] or "aurora-artifact",
         headers={
@@ -1360,6 +1402,7 @@ def download_creation_job(job_id: str, owner: str = Depends(guard)) -> FileRespo
             "X-Aurora-File-Size-Bytes": str(record["size_bytes"] or 0),
             "X-Request-ID": uuid.uuid4().hex[:12],
         },
+        background=BackgroundTask(safe_unlink, Path(artifact_path)) if record.get("object_key") else None,
     )
 
 
