@@ -14,15 +14,15 @@ MAX_STEPS = 12
 
 
 def _topic_from_goal(goal: str) -> str:
-    text = re.sub(r"^(please\\s+)?(teach|explain|create|make|prepare|generate|build|give)\\s+(me\\s+)?", "", goal, flags=re.I)
-    text = re.sub(r"\\b(a lesson|lesson|a quiz|quiz|test me|practice questions|questions)\\b", " ", text, flags=re.I)
-    text = re.sub(r"\\babout\\b|\\bon\\b", " ", text, flags=re.I)
-    text = re.sub(r"\\s+(and|then)\\s+(make|create|give|prepare)?\\s*(me\\s+)?(a\\s+)?(quiz|test|questions).*$", "", text, flags=re.I)
-    return re.sub(r"\\s+", " ", text).strip(" .?!,")
+    text = re.sub(r"^(please\s+)?(teach|explain|create|make|prepare|generate|build|give)\s+(me\s+)?", "", goal, flags=re.I)
+    text = re.sub(r"\b(a lesson|lesson|a quiz|quiz|test me|practice questions|questions)\b", " ", text, flags=re.I)
+    text = re.sub(r"\babout\b|\bon\b", " ", text, flags=re.I)
+    text = re.sub(r"\s+(and|then)\s+(make|create|give|prepare)?\s*(me\s+)?(a\s+)?(quiz|test|questions).*$", "", text, flags=re.I)
+    return re.sub(r"\s+", " ", text).strip(" .?!,")
 
 
 def _expression_from_goal(goal: str) -> str | None:
-    match = re.search(r"(?:calculate|compute|evaluate|solve)\\s+([0-9().+*/%\\-\\s]{1,400})", goal, re.I)
+    match = re.search(r"(?:calculate|compute|evaluate|solve)\s+([0-9().+*/%\-\\s]{1,400})", goal, re.I)
     if not match:
         return None
     return match.group(1).strip().rstrip("?.!,; ") or None
