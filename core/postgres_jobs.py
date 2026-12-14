@@ -25,7 +25,7 @@ class PostgresJobStore:
     backend = "postgresql"
 
     def __init__(self, database_url: str, output_dir: str | Path,
-                 retention_hours: int = 24, connect_timeout: int = 10) -> None:
+                 retention_hours: int = 24, connect_timeout: int = 10, artifact_store=None) -> None:
         if not database_url or not database_url.strip():
             raise ValueError("AURORA_SHARED_DATABASE_URL is required for PostgreSQL jobs.")
         try:
@@ -39,6 +39,7 @@ class PostgresJobStore:
         self.output_dir = Path(output_dir).resolve()
         self.retention_seconds = max(1, int(retention_hours)) * 3600
         self.connect_timeout = max(2, min(30, int(connect_timeout)))
+        self.artifact_store = artifact_store
         self._initialize()
 
     @staticmethod
