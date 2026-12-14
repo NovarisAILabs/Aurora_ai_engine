@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import time
 import uuid
 from pathlib import Path
@@ -126,6 +127,68 @@ class PostgresJobStore:
                 ON CONFLICT(subscription_id,event_key) DO NOTHING""",
                 (uuid.uuid4().hex, subscription["subscription_id"], event_key, event_type,
                  encoded, now, now, now))
+
+    def migrate_from_sqlite(self, source_path: str | Path) -> dict[str, int]:
+        """Copy a legacy SQLite queue; running jobs become failed, completed files are uploaded."""
+        source = Path(source_path)
+        if not source.exists():
+            return {"jobs": 0, "completed": 0, "failed_running": 0}
+        legacy = sqlite3.connect(str(source))
+        legacy.row_factory = sqlite3.Row
+        try:
+            tables = {r["name"] for r in legacy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "creation_jobs" not in tables:
+                return {"jobs": 0, "completed": 0, "failed_running": 0}
+            columns = {r["name"] for r in legacy.execute("PRAGMA table_info(creation_jobs)")}
+            rows = legacy.execute("SELECT * FROM creation_jobs").fetchall()
+        finally:
+            legacy.close()
+        migrated = completed = failed_running = 0
+        for row in rows:
+            item = dict(row)
+            state = item.get("state", "failed")
+            result_path = item.get("result_path")
+            if state == "running":
+                state = "failed"
+                item["error"] = "The job was interrupted during migration to the shared queue."
+                failed_running += 1
+            if state == "completed":
+                if not self.artifact_store or not result_path or not Path(result_path).is_file():
+                    state = "failed"
+                    item["error"] = "The completed artifact could not be moved to shared object storage."
+                    result_path = None
+                else:
+                    path = Path(result_path)
+                    uploaded = self.artifact_store.upload_file(
+                        path, tenant_id=item["owner_digest"], job_id=item["job_id"],
+                        filename=item.get("filename") or path.name,
+                        content_type=item.get("media_type") or "application/octet-stream",
+                    )
+                    result_path = "s3://" + str(uploaded["bucket"]) + "/" + str(uploaded["key"])
+                    completed += 1
+            request_data = item.get("request_json") or "{}"
+            if isinstance(request_data, dict):
+                request_data = json.dumps(request_data, ensure_ascii=False)
+            with self._connect() as db:
+                db.execute("""INSERT INTO aurora_creation_jobs
+                    (job_id,owner_digest,state,request_json,title,engine_type,created_at,updated_at,
+                     expires_at,result_path,filename,media_type,size_bytes,provider,artifact_status,
+                     duration_ms,error,lease_token,lease_owner,lease_expires_at,attempts)
+                    VALUES(%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NULL,NULL,NULL,%s)
+                    ON CONFLICT(job_id) DO NOTHING""",
+                    (item["job_id"],item["owner_digest"],state,request_data,item.get("title",""),
+                     item.get("engine_type",""),item.get("created_at",time.time()),
+                     item.get("updated_at",time.time()),item.get("expires_at",time.time()+self.retention_seconds),
+                     result_path,item.get("filename"),item.get("media_type"),item.get("size_bytes"),
+                     item.get("provider"),item.get("artifact_status"),item.get("duration_ms"),
+                     item.get("error"),item.get("attempts",0) if "attempts" in columns else 0))
+                migrated += 1
+            if result_path and str(result_path).startswith("s3://") and self.artifact_store:
+                try:
+                    Path(item["result_path"]).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return {"jobs": migrated, "completed": completed, "failed_running": failed_running}
 
     def purge_expired(self) -> int:
         now = time.time()
