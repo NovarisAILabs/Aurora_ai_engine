@@ -233,7 +233,7 @@ def test_math_summary_and_safe_formula_endpoints():
 
 
 def test_release_version_is_current():
-    assert client.get("/health").json()["version"] == "2.5.0"
+    assert client.get("/health").json()["version"] == "2.6.0"
 
 
 def test_provider_registry_is_exposed_without_secrets(monkeypatch):
@@ -692,3 +692,12 @@ def test_intelligent_agent_planner_preserves_decimal_and_unicode_math():
     unicode_math = plan_workflow("Calculate 6 × 7")
     assert decimal["steps"][0]["input"]["expression"] == "3.5 + 2"
     assert unicode_math["steps"][0]["input"]["expression"] == "6 * 7"
+
+
+def test_intelligent_agent_planner_rejects_forward_step_references():
+    from core.agent_workflow_planner import _validate_planned_payload
+    import pytest
+    with pytest.raises(ValueError, match="earlier step"):
+        _validate_planned_payload(
+            "aurora.math.summarize", {"values": [{"$ref": 2}]}, ordinal=2
+        )
