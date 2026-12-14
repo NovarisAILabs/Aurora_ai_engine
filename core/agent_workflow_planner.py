@@ -25,7 +25,6 @@ def _extract_math_expression(goal: str) -> str | None:
     candidate = re.sub(r"\s+(?:and then|then|and summarize|and give me the statistics).*$", "", candidate, flags=re.I)
     if not candidate or len(candidate) > 400:
         return None
-    # Only accept arithmetic characters, digits, whitespace, decimal points,
     # Only accept basic arithmetic characters; the executor validates the expression.
     if not re.fullmatch(r"[0-9\s.+*/()%^-]+", candidate):
         return None
