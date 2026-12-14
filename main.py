@@ -136,16 +136,19 @@ if JOB_BACKEND == "postgres":
         artifact_store=OBJECT_STORE,
     )
     WEBHOOK_STORE = PostgresWebhookStore(SHARED_DATABASE_URL, allowed_hosts=WEBHOOK_ALLOWED_HOSTS)
-    if SQLITE_JOB_DB.exists():
+    SQLITE_STATE_MIGRATION_KEY = "sqlite-state-to-postgres-v1"
+    SQLITE_STATE_PRESENT = SQLITE_JOB_DB.exists() or LEGACY_WEBHOOK_DB.exists()
+    if SQLITE_STATE_PRESENT and not JOB_STORE.migration_completed(SQLITE_STATE_MIGRATION_KEY):
         if os.getenv("AURORA_MIGRATE_SQLITE_STATE", "false").strip().lower() not in {"1", "true", "yes"}:
-            raise RuntimeError("SQLite state exists. Set AURORA_MIGRATE_SQLITE_STATE=true once to migrate jobs and webhooks before enabling PostgreSQL.")
-        migrated_jobs = JOB_STORE.migrate_from_sqlite(SQLITE_JOB_DB)
-        migrated_webhooks = WEBHOOK_STORE.migrate_from(SQLITE_JOB_DB)
-        log.info("Migrated SQLite jobs/webhooks: jobs=%s webhooks=%s", migrated_jobs, migrated_webhooks)
-    if LEGACY_WEBHOOK_DB.exists():
-        migrated_webhooks = WEBHOOK_STORE.migrate_from(LEGACY_WEBHOOK_DB)
-        if any(migrated_webhooks.values()):
-            log.info("Migrated legacy webhook state: %s", migrated_webhooks)
+            raise RuntimeError("SQLite state exists. Set AURORA_MIGRATE_SQLITE_STATE=true for the one-time migration before enabling PostgreSQL.")
+        migrated_jobs = JOB_STORE.migrate_from_sqlite(SQLITE_JOB_DB) if SQLITE_JOB_DB.exists() else {"jobs": 0, "completed": 0, "failed_running": 0}
+        migrated_webhooks = WEBHOOK_STORE.migrate_from(SQLITE_JOB_DB) if SQLITE_JOB_DB.exists() else {"subscriptions": 0, "deliveries": 0}
+        legacy_hooks = WEBHOOK_STORE.migrate_from(LEGACY_WEBHOOK_DB) if LEGACY_WEBHOOK_DB.exists() else {"subscriptions": 0, "deliveries": 0}
+        JOB_STORE.mark_migration_completed(SQLITE_STATE_MIGRATION_KEY, {
+            "jobs": migrated_jobs, "webhooks": migrated_webhooks, "legacy_webhooks": legacy_hooks,
+        })
+        log.info("Migrated SQLite state: jobs=%s webhooks=%s legacy_webhooks=%s",
+                 migrated_jobs, migrated_webhooks, legacy_hooks)
 else:
     JOB_STORE = JobStore(
         SQLITE_JOB_DB, OUTPUT_DIR,
