@@ -228,7 +228,7 @@ class PostgresWorkflowAgentStore(PostgresAgentStore):
         now = time.time()
         with self._connect() as db:
             row = db.execute("""UPDATE aurora_agent_tasks SET state='cancelled',updated_at=%s
-                WHERE task_id=%s AND owner_digest=%s AND state IN ('queued','waiting_approval')
+                WHERE task_id=%s AND owner_digest=%s AND state IN ('awaiting_approval','queued','waiting_approval')
                 RETURNING task_id""", (now, task_id, self._owner(owner))).fetchone()
             if not row:
                 return False
