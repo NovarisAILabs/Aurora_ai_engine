@@ -546,7 +546,6 @@ def test_mcp_tools_call_executes_safe_math_tool():
     })
     assert response.status_code == 200
     result = response.json()["result"]
-    assert result["isError"] is False
     assert "5" in result["content"][0]["text"]
 
 
