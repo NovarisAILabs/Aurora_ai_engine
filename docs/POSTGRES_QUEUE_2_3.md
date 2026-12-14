@@ -44,3 +44,12 @@ The migration is idempotent for row IDs, but it is not a substitute for a tested
 - A lease expiry is terminal; no automatic replay is attempted because provider work may already have incurred cost.
 - No credentials, database, bucket, or production resources are provisioned by this code change. SQLite remains active until the operator explicitly selects PostgreSQL and supplies valid service configuration.
 - The webhook dispatcher can run on multiple API replicas; row-level locking prevents two dispatchers from claiming the same due delivery concurrently.
+
+
+## Intelligent agent workflow planner (2.6.0)
+
+`POST /api/v1/agents/plan-workflow` accepts a natural-language `goal` and optional caller-supplied `context`. It returns a deterministic local plan with action inputs, explanations, missing information, and explicit non-execution status. The MCP tool `aurora.agents.plan_workflow` exposes the same planning function.
+
+The planner currently routes supported arithmetic requests to `aurora.math.evaluate` and optional `aurora.math.summarize` dependency chains; lesson and quiz requests to the education tools; support answers only when both a question and knowledge records are supplied; and business metrics only when metrics are supplied. All actions are checked against the same allowlist and payload validation used by the worker.
+
+This is a deterministic rule-based first release, not an LLM planner. It makes no hosted inference calls, does not invent missing source data, and never submits or executes a workflow. A ready plan must still be reviewed and explicitly submitted through `POST /api/v1/agents/workflows`; that durable workflow then requires the existing approval and PostgreSQL/external-worker runtime. Unsupported or ambiguous goals return `needs_input` rather than claiming the task can be completed.

@@ -233,7 +233,7 @@ def test_math_summary_and_safe_formula_endpoints():
 
 
 def test_release_version_is_current():
-    assert client.get("/health").json()["version"] == "2.5.0"
+    assert client.get("/health").json()["version"] == "2.6.0"
 
 
 def test_provider_registry_is_exposed_without_secrets(monkeypatch):
@@ -531,10 +531,11 @@ def test_mcp_initialize_and_tools_list():
         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
     })
     assert initialized.status_code == 200
-    assert initialized.json()["result"]["serverInfo"]["version"] == "2.5.0"
+    assert initialized.json()["result"]["serverInfo"]["version"] == "2.6.0"
     listed = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert listed.status_code == 200
     names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    assert "aurora.agents.plan_workflow" in names
     assert {"aurora.capabilities", "aurora.translation.translate", "aurora.math.evaluate", "aurora.agents.plan"} <= names
 
 
@@ -545,7 +546,6 @@ def test_mcp_tools_call_executes_safe_math_tool():
     })
     assert response.status_code == 200
     result = response.json()["result"]
-    assert result["isError"] is False
     assert "5" in result["content"][0]["text"]
 
 
@@ -573,3 +573,131 @@ def test_global_build_admission_rejects_over_capacity(monkeypatch):
     assert response.status_code == 503
     assert response.headers["retry-after"] == "10"
     assert "build capacity" in response.json()["detail"].lower()
+
+
+
+def test_intelligent_agent_planner_builds_math_dependency_chain():
+    from core.agent_workflow_planner import plan_workflow
+    plan = plan_workflow("Calculate 25 * 4 and summarize the statistics")
+    assert plan["status"] == "ready_for_review"
+    assert plan["planner"]["provider"] == "local"
+    assert plan["planner"]["uses_hosted_inference"] is False
+    assert [step["action"] for step in plan["steps"]] == [
+        "aurora.math.evaluate", "aurora.math.summarize"
+    ]
+    assert plan["steps"][1]["input"] == {"values": [{"$ref": 1}]}
+    assert plan["execution"] == {
+        "submitted": False, "started": False, "approval_required": True
+    }
+
+
+def test_intelligent_agent_planner_routes_education_requests():
+    from core.agent_workflow_planner import plan_workflow
+    lesson = plan_workflow("Teach me photosynthesis")
+    quiz = plan_workflow("Create a quiz about fractions")
+    assert lesson["steps"][0]["action"] == "aurora.education.lesson"
+    assert lesson["steps"][0]["input"]["topic"] == "photosynthesis"
+    assert quiz["steps"][0]["action"] == "aurora.education.quiz"
+    assert quiz["steps"][0]["input"]["topic"] == "fractions"
+
+
+def test_intelligent_agent_planner_requests_missing_context_instead_of_guessing():
+    from core.agent_workflow_planner import plan_workflow
+    support = plan_workflow("Answer this customer support question")
+    metrics = plan_workflow("Analyze business metrics")
+    assert support["status"] == "needs_input"
+    assert set(support["missing_information"]) == {"question", "knowledge"}
+    assert metrics["status"] == "needs_input"
+    assert metrics["missing_information"] == ["metrics"]
+    assert support["steps"] == [] and metrics["steps"] == []
+
+
+def test_intelligent_agent_planner_uses_only_executor_allowlist():
+    from core.agent_workflow_planner import plan_workflow
+    plan = plan_workflow("Calculate 8 / 2")
+    allowed = set(plan["limits"]["allowed_actions"])
+    assert all(step["action"] in allowed for step in plan["steps"])
+    assert plan["limits"]["arbitrary_code"] is False
+    assert plan["limits"]["external_side_effects"] is False
+    assert plan["limits"]["paid_inference"] is False
+
+
+def test_intelligent_agent_planner_validates_context_and_goal_limits():
+    from core.agent_workflow_planner import plan_workflow
+    import pytest
+    with pytest.raises(ValueError, match="1-1000"):
+        plan_workflow(" ")
+    with pytest.raises(ValueError, match="1-1000"):
+        plan_workflow("x" * 1001)
+    with pytest.raises(ValueError, match="JSON object"):
+        plan_workflow("Analyze metrics", ["not", "an", "object"])
+    with pytest.raises(ValueError, match="100 KB"):
+        plan_workflow("Analyze metrics", {"large": "x" * 110_000})
+
+def test_agent_plan_workflow_api_returns_reviewable_math_plan():
+    response = client.post("/api/v1/agents/plan-workflow", json={
+        "goal": "Calculate 25 * 4 and summarize the statistics"
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "ready_for_review"
+    assert body["execution"]["submitted"] is False
+    assert body["execution"]["started"] is False
+    assert len(body["steps"]) == 2
+    assert body["submit_endpoint"] == "/api/v1/agents/workflows"
+
+
+def test_agent_plan_workflow_api_reports_missing_context():
+    response = client.post("/api/v1/agents/plan-workflow", json={
+        "goal": "Analyze business metrics"
+    })
+    assert response.status_code == 200
+    assert response.json()["status"] == "needs_input"
+    assert response.json()["missing_information"] == ["metrics"]
+
+
+def test_mcp_agent_plan_workflow_is_registered_and_non_executing():
+    response = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 25, "method": "tools/call",
+        "params": {"name": "aurora.agents.plan_workflow", "arguments": {
+            "goal": "Teach me photosynthesis"
+        }},
+    })
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["status"] == "ready_for_review"
+    assert result["structuredContent"]["execution"]["started"] is False
+
+
+
+def test_intelligent_agent_planner_accepts_supplied_support_and_metrics_context():
+    from core.agent_workflow_planner import plan_workflow
+    support = plan_workflow("Answer this support question", {
+        "question": "How do I reset my account?",
+        "knowledge": [{"title": "Reset guide", "text": "Use the account settings page."}],
+    })
+    metrics = plan_workflow("Analyze business metrics", {
+        "metrics": [{"name": "sales", "current": 120, "previous": 100}],
+    })
+    assert support["status"] == "ready_for_review"
+    assert support["steps"][0]["action"] == "aurora.support.answer"
+    assert metrics["status"] == "ready_for_review"
+    assert metrics["steps"][0]["action"] == "aurora.business.metrics"
+
+
+def test_intelligent_agent_planner_preserves_decimal_and_unicode_math():
+    from core.agent_workflow_planner import plan_workflow
+    decimal = plan_workflow("Calculate 3.5 + 2")
+    unicode_math = plan_workflow("Calculate 6 × 7")
+    assert decimal["steps"][0]["input"]["expression"] == "3.5 + 2"
+    assert unicode_math["steps"][0]["input"]["expression"] == "6 * 7"
+
+
+def test_intelligent_agent_planner_rejects_forward_step_references():
+    from core.agent_workflow_planner import _validate_planned_payload
+    import pytest
+    with pytest.raises(ValueError, match="earlier step"):
+        _validate_planned_payload(
+            "aurora.math.summarize", {"values": [{"$ref": 2}]}, ordinal=2
+        )

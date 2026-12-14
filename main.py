@@ -68,6 +68,7 @@ from core.learning_engine import build_lesson, build_quiz
 from core.support_engine import answer_from_knowledge
 from core.business_engine import analyze_metrics
 from core.agent_runtime import plan_agent_task
+from core.agent_workflow_planner import plan_workflow
 from core.audio_engine import synthesize_speech
 from core.media_intelligence import inspect_media, resolve_media_ref, store_media
 from core.observability import RUNTIME_METRICS
@@ -81,7 +82,7 @@ from core.runtime import (
 )
 from core.validator import ValidationError, Validator
 from schemas import (
-    AgentPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
+    AgentPlanRequest, AgentWorkflowPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
     AgentTaskSubmissionRequest, AgentWorkflowSubmissionRequest, WebhookSubscriptionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
     ResearchSearchRequest, SpeechRequest, SupportAnswerRequest, TranslationBatchRequest,
     TranslationDocumentRequest, TranslationRequest, WorkflowCreationRequest,
@@ -94,7 +95,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -899,6 +900,15 @@ def agents_plan(payload: AgentPlanRequest, _: str = Depends(guard)) -> dict:
     try:
         return plan_agent_task(payload.goal, payload.actions)
     except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/agents/plan-workflow")
+def agents_plan_workflow(payload: AgentWorkflowPlanRequest, _: str = Depends(guard)) -> dict:
+    """Turn a natural-language goal into a validated proposal; never submits or executes it."""
+    try:
+        return plan_workflow(payload.goal, payload.context)
+    except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

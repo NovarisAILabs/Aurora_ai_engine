@@ -16,7 +16,7 @@ from core.business_engine import analyze_metrics
 from core.agent_runtime import plan_agent_task
 
 PROTOCOL_VERSION = "2025-03-26"
-SERVER_INFO = {"name": "aurora-creation-engine", "version": "2.5.0"}
+SERVER_INFO = {"name": "aurora-creation-engine", "version": "2.6.0"}
 
 TOOLS: list[dict[str, Any]] = [
     {"name":"aurora.capabilities","description":"List live AURORA capability families and their honest availability status.","inputSchema":{"type":"object","properties":{},"additionalProperties":False}},
@@ -30,6 +30,7 @@ TOOLS: list[dict[str, Any]] = [
     {"name":"aurora.support.answer","description":"Answer using only caller-supplied knowledge records; abstains when evidence is insufficient.","inputSchema":{"type":"object","properties":{"question":{"type":"string","minLength":1,"maxLength":1000},"knowledge":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"object"}},"max_sources":{"type":"integer","minimum":1,"maximum":5}},"required":["question","knowledge"],"additionalProperties":False}},
     {"name":"aurora.business.metrics","description":"Calculate changes from caller-supplied business metrics.","inputSchema":{"type":"object","properties":{"metrics":{"type":"array","minItems":1,"maxItems":500,"items":{"type":"object"}}},"required":["metrics"],"additionalProperties":False}},
     {"name":"aurora.agents.plan","description":"Plan a bounded internal workflow; does not execute arbitrary code or external side effects.","inputSchema":{"type":"object","properties":{"goal":{"type":"string","minLength":1,"maxLength":1000},"actions":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string"}}},"required":["goal","actions"],"additionalProperties":False}},
+    {"name":"aurora.agents.plan_workflow","description":"Convert a natural-language goal into a locally planned, validated workflow proposal. Planning only; never submits or executes.","inputSchema":{"type":"object","properties":{"goal":{"type":"string","minLength":1,"maxLength":1000},"context":{"type":"object"}},"required":["goal"],"additionalProperties":False}},
 ]
 
 
@@ -66,6 +67,9 @@ def call_tool(name: str, args: dict[str, Any], *, capabilities: dict[str, Any]) 
         result = analyze_metrics(args.get("metrics", []))
     elif name == "aurora.agents.plan":
         result = plan_agent_task(str(args.get("goal","")), args.get("actions", []))
+    elif name == "aurora.agents.plan_workflow":
+        from core.agent_workflow_planner import plan_workflow
+        result = plan_workflow(str(args.get("goal","")), args.get("context") or {})
     else:
         raise KeyError(f"Unknown AURORA tool: {name}")
     return _text_result(result)
