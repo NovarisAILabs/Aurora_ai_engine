@@ -352,7 +352,7 @@ class PostgresJobStore:
 
     def fail_queued(self, job_id: str, error: str) -> None:
         with self._connect() as db:
-            db.execute("""
+            row = db.execute("""
                 UPDATE aurora_creation_jobs SET state='failed',updated_at=%s,error=%s
                 WHERE job_id=%s AND state='queued' RETURNING job_id
             """, (time.time(),str(error)[:500],job_id)).fetchone()
