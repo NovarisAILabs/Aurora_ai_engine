@@ -188,6 +188,19 @@ class TranslationDocumentRequest(BaseModel):
     include_original: bool = False
 
 
+class AgentWorkflowPlanRequest(BaseModel):
+    """Natural-language goal and caller-supplied context for local planning."""
+    goal: str = Field(min_length=1, max_length=1000)
+    context: Dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def limit_context_size(self):
+        size = len(json.dumps(self.context, ensure_ascii=False).encode("utf-8"))
+        if size > 100_000:
+            raise ValueError("Planner context exceeds the 100 KB limit.")
+        return self
+
+
 AGENT_WORKFLOW_ACTIONS = Literal[
     "aurora.math.evaluate", "aurora.math.summarize",
     "aurora.education.lesson", "aurora.education.quiz",
