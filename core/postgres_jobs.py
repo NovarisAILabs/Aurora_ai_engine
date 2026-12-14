@@ -153,12 +153,14 @@ class PostgresJobStore:
                 item["error"] = "The job was interrupted during migration to the shared queue."
                 failed_running += 1
             if state == "completed":
-                if not self.artifact_store or not result_path or not Path(result_path).is_file():
+                candidate = Path(result_path).resolve() if result_path else None
+                if (not self.artifact_store or candidate is None
+                        or not candidate.is_relative_to(self.output_dir) or not candidate.is_file()):
                     state = "failed"
                     item["error"] = "The completed artifact could not be moved to shared object storage."
                     result_path = None
                 else:
-                    path = Path(result_path)
+                    path = candidate
                     uploaded = self.artifact_store.upload_file(
                         path, tenant_id=item["owner_digest"], job_id=item["job_id"],
                         filename=item.get("filename") or path.name,
