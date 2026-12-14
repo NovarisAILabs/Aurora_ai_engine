@@ -573,3 +573,45 @@ def test_global_build_admission_rejects_over_capacity(monkeypatch):
     assert response.status_code == 503
     assert response.headers["retry-after"] == "10"
     assert "build capacity" in response.json()["detail"].lower()
+
+
+def test_agent_workflow_planner_api_returns_reviewable_plan_without_execution():
+    response = client.post("/api/v1/agents/plan-workflow", json={
+        "goal": "Teach me photosynthesis and make a quiz",
+        "approval_checkpoints": True,
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["execution"] == "not_started"
+    assert body["approval_required"] is True
+    assert [step["action"] for step in body["steps"]] == [
+        "aurora.education.lesson", "aurora.education.quiz"
+    ]
+    assert body["steps"][1]["requires_approval"] is True
+
+
+def test_agent_workflow_planner_api_requests_missing_inputs():
+    response = client.post("/api/v1/agents/plan-workflow", json={
+        "goal": "Calculate the answer"
+    })
+    assert response.status_code == 200
+    assert response.json()["status"] == "needs_input"
+    assert response.json()["missing_inputs"] == ["expression"]
+
+
+def test_mcp_agent_workflow_planner_is_discoverable_and_non_executing():
+    listed = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 71, "method": "tools/list"
+    })
+    names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    assert "aurora.agents.plan_workflow" in names
+    response = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 72, "method": "tools/call",
+        "params": {"name": "aurora.agents.plan_workflow",
+                   "arguments": {"goal": "Calculate 12 * 4"}},
+    })
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["execution"] == "not_started"
