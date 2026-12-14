@@ -18,7 +18,7 @@ def _clean_topic(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip(" .?!,;:")
 
 def _extract_math_expression(goal: str) -> str | None:
-    match = re.search(r"(?:calculate|compute|evaluate|work out|what is|what's)\s+([0-9][0-9\s.+*/()%^-×÷]*)", goal, re.I)
+    match = re.search(r"(?:calculate|compute|evaluate|work out|what is|what's)\s+([-+0-9][-+0-9\s.+*/()%^×÷]*)", goal, re.I)
     if not match:
         return None
     candidate = match.group(1).strip().rstrip(".").replace("×", "*").replace("÷", "/")
@@ -26,8 +26,7 @@ def _extract_math_expression(goal: str) -> str | None:
     if not candidate or len(candidate) > 400:
         return None
     # Only accept arithmetic characters, digits, whitespace, decimal points,
-    # parentheses, exponentiation and the named math functions supported by the
-    # evaluator. The executor performs the authoritative validation as well.
+    # Only accept basic arithmetic characters; the executor validates the expression.
     if not re.fullmatch(r"[0-9\s.+*/()%^-]+", candidate):
         return None
     return candidate
