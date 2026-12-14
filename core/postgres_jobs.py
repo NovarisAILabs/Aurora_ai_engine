@@ -222,6 +222,8 @@ class PostgresJobStore:
                 WHERE state='running' AND lease_token IS NOT NULL AND lease_expires_at<=%s
                 RETURNING job_id
             """, (now, now)).fetchall()
+            for row in rows:
+                self._queue_webhook_event(db, row["job_id"], "job.failed")
         return len(rows)
 
     def complete(self, job_id: str, result_path: str, filename: str, media_type: str,
@@ -242,6 +244,8 @@ class PostgresJobStore:
             """, (now,str(path),str(filename)[:255],str(media_type)[:120],int(size_bytes),
                   (provider or "")[:100],str(artifact_status)[:40],int(duration_ms),
                   job_id,lease_token,lease_token)).fetchone()
+            if row:
+                self._queue_webhook_event(db, job_id, "job.completed")
         return row is not None
 
     def fail(self, job_id: str, error: str, lease_token: str | None = None) -> bool:
@@ -250,17 +254,21 @@ class PostgresJobStore:
                 UPDATE aurora_creation_jobs SET state='failed',updated_at=%s,error=%s,
                     lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
                 WHERE job_id=%s AND state='running'
-                  AND ((lease_token IS NULL AND %s IS NULL) OR lease_token=%s)
+                  AND ((lease_token IS NULL AND %s::text IS NULL) OR lease_token=%s)
                 RETURNING job_id
             """, (time.time(),str(error)[:500],job_id,lease_token,lease_token)).fetchone()
+            if row:
+                self._queue_webhook_event(db, job_id, "job.failed")
         return row is not None
 
     def fail_queued(self, job_id: str, error: str) -> None:
         with self._connect() as db:
             db.execute("""
                 UPDATE aurora_creation_jobs SET state='failed',updated_at=%s,error=%s
-                WHERE job_id=%s AND state='queued'
-            """, (time.time(),str(error)[:500],job_id))
+                WHERE job_id=%s AND state='queued' RETURNING job_id
+            """, (time.time(),str(error)[:500],job_id)).fetchone()
+            if row:
+                self._queue_webhook_event(db, job_id, "job.failed")
 
     def cancel(self, owner_id: str, job_id: str) -> bool:
         with self._connect() as db:
@@ -268,6 +276,8 @@ class PostgresJobStore:
                 UPDATE aurora_creation_jobs SET state='cancelled',updated_at=%s
                 WHERE job_id=%s AND owner_digest=%s AND state='queued' RETURNING job_id
             """, (time.time(),job_id,self._owner_digest(owner_id))).fetchone()
+            if row:
+                self._queue_webhook_event(db, job_id, "job.cancelled")
         return row is not None
 
     def fail_interrupted(self) -> int:
