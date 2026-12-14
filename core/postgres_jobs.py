@@ -193,7 +193,7 @@ class PostgresJobStore:
                     filename=%s,media_type=%s,size_bytes=%s,provider=%s,artifact_status=%s,
                     duration_ms=%s,error=NULL,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
                 WHERE job_id=%s AND state='running'
-                  AND ((lease_token IS NULL AND %s IS NULL) OR lease_token=%s)
+                  AND ((lease_token IS NULL AND %s::text IS NULL) OR lease_token=%s)
                 RETURNING job_id
             """, (now,str(path),str(filename)[:255],str(media_type)[:120],int(size_bytes),
                   (provider or "")[:100],str(artifact_status)[:40],int(duration_ms),
