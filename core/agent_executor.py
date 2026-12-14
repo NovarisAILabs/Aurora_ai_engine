@@ -42,11 +42,67 @@ def _resolve_references(value: Any, context: dict[str, Any]) -> Any:
     return value
 
 
+def _validate_tool_input(action: str, payload: dict[str, Any]) -> None:
+    if not isinstance(payload, dict):
+        raise ValueError("Agent tool input must be an object.")
+    contracts = {
+        "aurora.math.evaluate": ({"expression"}, {"expression"}),
+        "aurora.math.summarize": ({"values"}, {"values"}),
+        "aurora.education.lesson": ({"topic"}, {"topic","level","objectives","source_material"}),
+        "aurora.education.quiz": ({"topic"}, {"topic","source_material","question_count"}),
+        "aurora.business.metrics": ({"metrics"}, {"metrics"}),
+        "aurora.support.answer": ({"question","knowledge"}, {"question","knowledge","max_sources"}),
+    }
+    required, allowed = contracts[action]
+    if not required.issubset(payload) or not set(payload).issubset(allowed):
+        raise ValueError("Agent tool input does not match the registered action contract.")
+    if action == "aurora.math.evaluate":
+        value = payload["expression"]
+        if not isinstance(value, str) or not 1 <= len(value) <= 400:
+            raise ValueError("Math expressions must contain 1-400 characters.")
+    elif action == "aurora.math.summarize":
+        values = payload["values"]
+        if not isinstance(values, list) or not 1 <= len(values) <= 10000:
+            raise ValueError("Math summaries require 1-10000 numeric values.")
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values):
+            raise ValueError("Math summary values must be numeric.")
+    elif action == "aurora.education.lesson":
+        if not isinstance(payload["topic"], str) or not 1 <= len(payload["topic"]) <= 240:
+            raise ValueError("Lesson topics must contain 1-240 characters.")
+        if payload.get("level", "beginner") not in {"beginner","intermediate","advanced"}:
+            raise ValueError("Unsupported lesson level.")
+        objectives = payload.get("objectives", [])
+        if not isinstance(objectives, list) or len(objectives) > 8:
+            raise ValueError("Lessons accept at most 8 objectives.")
+        if len(str(payload.get("source_material", ""))) > 12000:
+            raise ValueError("Lesson source material exceeds 12 KB.")
+    elif action == "aurora.education.quiz":
+        if not isinstance(payload["topic"], str) or not 1 <= len(payload["topic"]) <= 240:
+            raise ValueError("Quiz topics must contain 1-240 characters.")
+        if not 1 <= int(payload.get("question_count", 5)) <= 20:
+            raise ValueError("Quiz question count must be between 1 and 20.")
+        if len(str(payload.get("source_material", ""))) > 12000:
+            raise ValueError("Quiz source material exceeds 12 KB.")
+    elif action == "aurora.business.metrics":
+        metrics = payload["metrics"]
+        if not isinstance(metrics, list) or not 1 <= len(metrics) <= 500 or any(not isinstance(v, dict) for v in metrics):
+            raise ValueError("Business metrics require 1-500 objects.")
+    elif action == "aurora.support.answer":
+        if not isinstance(payload["question"], str) or not 1 <= len(payload["question"]) <= 1000:
+            raise ValueError("Support questions must contain 1-1000 characters.")
+        knowledge = payload["knowledge"]
+        if not isinstance(knowledge, list) or not 1 <= len(knowledge) <= 200 or any(not isinstance(v, dict) for v in knowledge):
+            raise ValueError("Support knowledge requires 1-200 objects.")
+        if not 1 <= int(payload.get("max_sources", 3)) <= 5:
+            raise ValueError("Support max_sources must be between 1 and 5.")
+
+
 def execute_agent_step(action: str, payload: dict[str, Any], context: dict[str, Any]) -> Any:
     """Execute one registered pure/internal operation; never evaluate user code."""
     if action not in ALLOWED_WORKFLOW_TOOLS:
         raise ValueError("This agent action is not enabled in the bounded execution registry.")
     resolved = _resolve_references(payload, context)
+    _validate_tool_input(action, resolved)
     result = call_tool(action, resolved, capabilities={})
     if result.get("isError"):
         parts = result.get("content") or []
