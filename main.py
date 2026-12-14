@@ -973,8 +973,11 @@ def cancel_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
     record = AGENT_APPROVALS.get(owner, approval_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Agent task not found.")
-    if record.get("job_id") and not JOB_STORE.cancel(owner, record["job_id"]):
-        raise HTTPException(status_code=409, detail="The task is already running or has reached a terminal state.")
+    if record.get("job_id"):
+        if not JOB_STORE.cancel(owner, record["job_id"]):
+            raise HTTPException(status_code=409, detail="The task is already running or has reached a terminal state.")
+        # PostgreSQL queue cancellation updates the agent task and step in the same transaction.
+        return {"approval_id": approval_id, "state": "cancelled"}
     if not AGENT_APPROVALS.cancel(owner, approval_id):
         raise HTTPException(status_code=409, detail="The task can no longer be cancelled.")
     return {"approval_id": approval_id, "state": "cancelled"}
