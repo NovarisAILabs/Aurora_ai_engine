@@ -912,6 +912,15 @@ def agents_plan_workflow(payload: AgentWorkflowPlanRequest, _: str = Depends(gua
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/v1/agents/plan-workflow")
+def plan_agent_workflow(payload: AgentWorkflowPlanRequest, _: str = Depends(guard)) -> dict:
+    """Convert a goal into a validated local workflow proposal; never submits or executes it."""
+    try:
+        return plan_workflow(payload.goal, payload.context)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.post("/api/v1/agents/workflows", status_code=202)
 def submit_agent_workflow(payload: AgentWorkflowSubmissionRequest, owner: str = Depends(guard)) -> dict:
     """Create a durable multi-step proposal; no step runs before explicit approval."""
