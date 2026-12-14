@@ -95,7 +95,7 @@ logging.basicConfig(
 log = logging.getLogger("aurora")
 
 _ROOT = Path(__file__).resolve().parent
-VERSION = "2.7.0"
+VERSION = "2.6.0"
 
 # --------------------------------------------------------------------------- engines
 # Preserve the legacy maps for callers/tests while sourcing all metadata and
@@ -909,15 +909,6 @@ def agents_plan_workflow(payload: AgentWorkflowPlanRequest, _: str = Depends(gua
     try:
         return plan_workflow(payload.goal, payload.context)
     except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@app.post("/api/v1/agents/plan-workflow")
-def plan_agent_workflow(payload: AgentWorkflowPlanRequest, _: str = Depends(guard)) -> dict:
-    """Convert a goal into a validated local workflow proposal; never submits or executes it."""
-    try:
-        return plan_workflow(payload.goal, payload.context)
-    except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
