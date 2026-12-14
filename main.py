@@ -958,9 +958,16 @@ def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
         if existing is None:
             raise HTTPException(status_code=404, detail="Agent approval not found.")
         raise HTTPException(status_code=409, detail=f"Approval is already {existing['state']} or no longer pending.")
+    request_data = record["request"]
+    if isinstance(request_data, dict) and "agent_workflow" in request_data:
+        result = AGENT_APPROVALS.start_workflow(approval_id, request_data["agent_workflow"])
+        if result is None:
+            raise HTTPException(status_code=409, detail="The approved workflow could not be started.")
+        return {"approval_id": approval_id, "state": result["state"],
+                "steps": result.get("steps", []),
+                "notice": "Workflow approved. Each step runs through the bounded internal tool registry; approval checkpoints pause execution."}
     job_id = None
     try:
-        request_data = record["request"]
         engine_label = "workflow" if request_data.get("job_type") == "workflow" else str(request_data.get("engine_type"))
         job_id = JOB_STORE.create(owner, request_data, str(request_data.get("title") or record["goal"]), engine_label)
         AGENT_APPROVALS.mark_submitted(approval_id, job_id)
