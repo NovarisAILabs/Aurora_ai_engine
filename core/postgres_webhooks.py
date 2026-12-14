@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import secrets
+import sqlite3
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -97,6 +98,45 @@ class PostgresWebhookStore:
                 db.execute("""UPDATE webhook_outbox SET state='dead',last_error='Webhook subscription was disabled.',updated_at=%s
                               WHERE subscription_id=%s AND state IN ('queued','retry')""",(time.time(),sid))
         return row is not None
+
+    def migrate_from(self, source_path):
+        """Idempotently copy webhook state from a legacy SQLite database."""
+        source = str(source_path)
+        if not source:
+            return {"subscriptions": 0, "deliveries": 0}
+        try:
+            legacy = sqlite3.connect(source)
+            legacy.row_factory = sqlite3.Row
+            tables = {r["name"] for r in legacy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"webhook_subscriptions", "webhook_outbox"}.issubset(tables):
+                legacy.close()
+                return {"subscriptions": 0, "deliveries": 0}
+            subscriptions = legacy.execute("SELECT * FROM webhook_subscriptions").fetchall()
+            deliveries = legacy.execute("SELECT * FROM webhook_outbox").fetchall()
+        except sqlite3.Error:
+            return {"subscriptions": 0, "deliveries": 0}
+        finally:
+            try:
+                legacy.close()
+            except Exception:
+                pass
+        with self._connect() as db:
+            for row in subscriptions:
+                db.execute("""INSERT INTO webhook_subscriptions
+                    (subscription_id,owner_digest,target_url,signing_secret,created_at,active)
+                    VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(subscription_id) DO NOTHING""",
+                    (row["subscription_id"],row["owner_digest"],row["target_url"],row["signing_secret"],
+                     row["created_at"],bool(row["active"])))
+            for row in deliveries:
+                db.execute("""INSERT INTO webhook_outbox
+                    (delivery_id,subscription_id,event_key,event_type,payload_json,state,attempts,
+                     next_attempt_at,created_at,updated_at,last_status,last_error)
+                    VALUES(%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s)
+                    ON CONFLICT(delivery_id) DO NOTHING""",
+                    (row["delivery_id"],row["subscription_id"],row["event_key"],row["event_type"],
+                     row["payload_json"],row["state"],row["attempts"],row["next_attempt_at"],
+                     row["created_at"],row["updated_at"],row["last_status"],row["last_error"]))
+        return {"subscriptions": len(subscriptions), "deliveries": len(deliveries)}
 
     def enqueue(self, owner_digest, event_key, event_type, data):
         now = time.time()
