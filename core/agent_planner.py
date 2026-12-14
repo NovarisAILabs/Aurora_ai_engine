@@ -22,7 +22,7 @@ def _topic_from_goal(goal: str) -> str:
 
 
 def _expression_from_goal(goal: str) -> str | None:
-    match = re.search(r"(?:calculate|compute|evaluate|solve)\s+([0-9().+*/%\-\\s]{1,400})", goal, re.I)
+    match = re.search(r"(?:calculate|compute|evaluate|solve)\s+([0-9().+*/%\-\s]{1,400})", goal, re.I)
     if not match:
         return None
     return match.group(1).strip().rstrip("?.!,; ") or None
