@@ -42,10 +42,12 @@ class PostgresAgentStore:
                 step_id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES aurora_agent_tasks(task_id) ON DELETE CASCADE,
                 ordinal INTEGER NOT NULL, action TEXT NOT NULL, state TEXT NOT NULL,
                 input_json JSONB NOT NULL, output_json JSONB, idempotency_key TEXT NOT NULL,
+                requires_approval BOOLEAN NOT NULL DEFAULT FALSE,
                 attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 1,
                 lease_token TEXT, lease_owner TEXT, lease_expires_at DOUBLE PRECISION,
                 created_at DOUBLE PRECISION NOT NULL, updated_at DOUBLE PRECISION NOT NULL,
                 error TEXT, UNIQUE(task_id,ordinal), UNIQUE(task_id,idempotency_key))""")
+            db.execute("ALTER TABLE aurora_agent_steps ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE")
             db.execute("CREATE INDEX IF NOT EXISTS aurora_agent_steps_claim_idx ON aurora_agent_steps(state,created_at)")
             db.execute("""CREATE TABLE IF NOT EXISTS aurora_agent_events (
                 event_id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES aurora_agent_tasks(task_id) ON DELETE CASCADE,
@@ -91,7 +93,7 @@ class PostgresAgentStore:
             result = self._public(row)
             payload = row["request_json"]
             result["request"] = payload if isinstance(payload,dict) else json.loads(payload)
-            steps = db.execute("SELECT ordinal,action,state,attempts,max_attempts,error,created_at,updated_at FROM aurora_agent_steps WHERE task_id=%s ORDER BY ordinal",
+            steps = db.execute("SELECT ordinal,action,state,requires_approval,input_json,output_json,attempts,max_attempts,error,created_at,updated_at FROM aurora_agent_steps WHERE task_id=%s ORDER BY ordinal",
                                (approval_id,)).fetchall()
             result["steps"] = [dict(s) for s in steps]
             return result
