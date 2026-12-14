@@ -54,10 +54,8 @@ class PostgresWebhookStore:
             parsed = urlsplit(url)
             host = (parsed.hostname or "").lower().rstrip(".")
             port = parsed.port
-            ipaddress.ip_address(host)
         except ValueError as exc:
-            if "does not appear" not in str(exc):
-                raise ValueError("Webhook URL must contain a valid hostname and port.") from exc
+            raise ValueError("Webhook URL must contain a valid hostname and port.") from exc
         if parsed.scheme != "https" or not host or parsed.username or parsed.password:
             raise ValueError("Webhook URL must use HTTPS without embedded credentials.")
         if port not in (None, 443) or parsed.query or parsed.fragment:
