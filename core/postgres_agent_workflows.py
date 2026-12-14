@@ -31,6 +31,10 @@ class PostgresWorkflowAgentStore(PostgresAgentStore):
                 FROM aurora_agent_steps WHERE task_id=%s ORDER BY ordinal""",
                 (approval_id,)).fetchall()
         record["steps"] = [dict(row) for row in rows]
+        with self._connect() as db:
+            events = db.execute("""SELECT event_type,payload_json,created_at FROM aurora_agent_events
+                WHERE task_id=%s ORDER BY created_at""", (approval_id,)).fetchall()
+        record["events"] = [dict(event) for event in events]
         return record
 
     def start_workflow(self, task_id: str, steps: list[dict[str, Any]]):
@@ -94,8 +98,10 @@ class PostgresWorkflowAgentStore(PostgresAgentStore):
         now = time.time()
         with self._connect() as db:
             row = db.execute("""UPDATE aurora_agent_tasks SET state='rejected',updated_at=%s
-                WHERE task_id=%s AND owner_digest=%s AND state='waiting_approval' RETURNING task_id""",
-                (now, task_id, self._owner(owner))).fetchone()
+                WHERE task_id=%s AND owner_digest=%s AND state='waiting_approval'
+                AND EXISTS (SELECT 1 FROM aurora_agent_steps s WHERE s.task_id=aurora_agent_tasks.task_id
+                    AND s.ordinal=%s AND s.state='waiting_approval') RETURNING task_id""",
+                (now, task_id, self._owner(owner), ordinal)).fetchone()
             if not row:
                 return False
             db.execute("""UPDATE aurora_agent_steps SET state='cancelled',updated_at=%s
