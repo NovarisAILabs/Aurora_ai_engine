@@ -907,6 +907,8 @@ def submit_agent_workflow(payload: AgentWorkflowSubmissionRequest, owner: str = 
     """Create a durable multi-step proposal; no step runs before explicit approval."""
     if JOB_BACKEND != "postgres" or not hasattr(AGENT_APPROVALS, "create_workflow"):
         raise HTTPException(status_code=503, detail="Multi-step agent workflows require the configured PostgreSQL shared runtime.")
+    if JOB_DISPATCH_MODE != "external":
+        raise HTTPException(status_code=503, detail="Multi-step agent workflows require the separate worker in external dispatch mode.")
     steps = [step.model_dump(mode="json") for step in payload.steps]
     try:
         approval = AGENT_APPROVALS.create_workflow(owner, payload.goal, steps)
