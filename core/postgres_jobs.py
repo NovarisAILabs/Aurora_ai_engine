@@ -330,6 +330,11 @@ class PostgresJobStore:
                   job_id,lease_token,lease_token)).fetchone()
             if row:
                 self._queue_webhook_event(db, job_id, "job.completed")
+        if uploaded and not row:
+            try:
+                self.artifact_store.delete(str(uploaded["key"]))
+            except Exception:
+                pass
         if row and uploaded:
             try:
                 path.unlink(missing_ok=True)
