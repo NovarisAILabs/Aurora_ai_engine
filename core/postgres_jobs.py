@@ -134,16 +134,24 @@ class PostgresJobStore:
                 "DELETE FROM aurora_creation_jobs WHERE expires_at < %s RETURNING result_path",
                 (now,),
             ).fetchall()
-        # Local-file cleanup is best-effort; shared object storage has its own lifecycle.
         for row in rows:
             raw = row.get("result_path")
-            if raw:
-                path = Path(raw).resolve()
-                if path.is_relative_to(self.output_dir):
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+            if not raw:
+                continue
+            if str(raw).startswith("s3://") and self.artifact_store:
+                try:
+                    bucket_key = str(raw)[5:].split("/", 1)
+                    if len(bucket_key) == 2 and bucket_key[0] == self.artifact_store.bucket:
+                        self.artifact_store.delete(bucket_key[1])
+                except Exception:
+                    pass
+                continue
+            path = Path(raw).resolve()
+            if path.is_relative_to(self.output_dir):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         return len(rows)
 
     def create(self, owner_id: str, request_data: dict[str, Any], title: str,
@@ -333,10 +341,18 @@ class PostgresJobStore:
         row = self.get(owner_id, job_id)
         if not row or row["state"] != "completed" or not row.get("result_path"):
             return None
-        path = Path(row["result_path"]).resolve()
+        raw_path = str(row["result_path"])
+        if raw_path.startswith("s3://"):
+            if not self.artifact_store:
+                return None
+            bucket_key = raw_path[5:].split("/", 1)
+            if len(bucket_key) != 2 or bucket_key[0] != self.artifact_store.bucket:
+                return None
+            return {**row, "object_key": bucket_key[1]}
+        path = Path(raw_path).resolve()
         if not path.is_relative_to(self.output_dir) or not path.is_file():
             return None
-        return {**row,"result_path":str(path)}
+        return {**row, "result_path": str(path)}
 
     def queue_snapshot(self) -> dict[str, Any]:
         now = time.time()
