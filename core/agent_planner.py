@@ -8,8 +8,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from core.agent_executor import ALLOWED_WORKFLOW_TOOLS, _validate_tool_input
-
 MAX_STEPS = 12
 
 
@@ -31,6 +29,8 @@ def _expression_from_goal(goal: str) -> str | None:
 def _step(action: str, payload: dict[str, Any], description: str,
           ordinal: int, depends_on: list[int] | None = None,
           requires_approval: bool = False) -> dict[str, Any]:
+    # Lazy import avoids a module cycle: the MCP server also exposes this planner.
+    from core.agent_executor import ALLOWED_WORKFLOW_TOOLS, _validate_tool_input
     if action not in ALLOWED_WORKFLOW_TOOLS:
         raise ValueError("Planner selected an action outside the registered executor.")
     _validate_tool_input(action, payload)
