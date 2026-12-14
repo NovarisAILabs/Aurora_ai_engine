@@ -432,6 +432,9 @@ class PostgresJobStore:
                     error='The server restarted before this job completed.'
                 WHERE state='running' AND lease_token IS NULL RETURNING job_id
             """, (time.time(),)).fetchall()
+            for row in rows:
+                self._sync_agent_task(db, row["job_id"], "failed",
+                                      "The server restarted before this job completed.")
         return len(rows)
 
     def queued_ids(self) -> list[str]:
