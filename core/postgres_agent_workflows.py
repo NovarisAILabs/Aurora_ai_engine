@@ -118,7 +118,7 @@ class PostgresWorkflowAgentStore(PostgresAgentStore):
                 WHERE s.state='queued' AND t.state='queued' AND t.expires_at>%s
                 AND NOT EXISTS (SELECT 1 FROM aurora_agent_steps p
                     WHERE p.task_id=s.task_id AND p.ordinal<s.ordinal AND p.state<>'completed')
-                ORDER BY t.created_at,s.ordinal LIMIT 1 FOR UPDATE OF s SKIP LOCKED""",
+                ORDER BY t.created_at,s.ordinal LIMIT 1 FOR UPDATE OF t,s SKIP LOCKED""",
                 (now,)).fetchone()
             if not row:
                 return None
@@ -149,8 +149,9 @@ class PostgresWorkflowAgentStore(PostgresAgentStore):
         now = time.time()
         with self._connect() as db:
             row = db.execute("""UPDATE aurora_agent_steps SET lease_expires_at=%s,updated_at=%s
-                WHERE step_id=%s AND state='running' AND lease_token=%s RETURNING step_id""",
-                (now+max(30,int(lease_seconds)), now, step_id, lease_token)).fetchone()
+                WHERE step_id=%s AND state='running' AND lease_token=%s
+                AND lease_expires_at>%s RETURNING step_id""",
+                (now+max(30,int(lease_seconds)), now, step_id, lease_token, now)).fetchone()
         return row is not None
 
     def complete_step(self, step_id: str, lease_token: str, output: Any) -> bool:
@@ -161,8 +162,9 @@ class PostgresWorkflowAgentStore(PostgresAgentStore):
         with self._connect() as db:
             row = db.execute("""UPDATE aurora_agent_steps SET state='completed',output_json=%s::jsonb,
                 lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,updated_at=%s,error=NULL
-                WHERE step_id=%s AND state='running' AND lease_token=%s RETURNING task_id,ordinal""",
-                (encoded, now, step_id, lease_token)).fetchone()
+                WHERE step_id=%s AND state='running' AND lease_token=%s
+                AND lease_expires_at>%s RETURNING task_id,ordinal""",
+                (encoded, now, step_id, lease_token, now)).fetchone()
             if not row:
                 return False
             nxt = db.execute("""SELECT ordinal,requires_approval FROM aurora_agent_steps
@@ -191,8 +193,9 @@ class PostgresWorkflowAgentStore(PostgresAgentStore):
         with self._connect() as db:
             row = db.execute("""UPDATE aurora_agent_steps SET state='failed',error=%s,updated_at=%s,
                 lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
-                WHERE step_id=%s AND state='running' AND lease_token=%s RETURNING task_id,ordinal""",
-                (str(error)[:500], now, step_id, lease_token)).fetchone()
+                WHERE step_id=%s AND state='running' AND lease_token=%s
+                AND lease_expires_at>%s RETURNING task_id,ordinal""",
+                (str(error)[:500], now, step_id, lease_token, now)).fetchone()
             if not row:
                 return False
             db.execute("UPDATE aurora_agent_tasks SET state='failed',error=%s,updated_at=%s WHERE task_id=%s",
