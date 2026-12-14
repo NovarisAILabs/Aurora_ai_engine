@@ -902,6 +902,22 @@ def agents_plan(payload: AgentPlanRequest, _: str = Depends(guard)) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/v1/agents/workflows", status_code=202)
+def submit_agent_workflow(payload: AgentWorkflowSubmissionRequest, owner: str = Depends(guard)) -> dict:
+    """Create a durable multi-step proposal; no step runs before explicit approval."""
+    if JOB_BACKEND != "postgres" or not hasattr(AGENT_APPROVALS, "create_workflow"):
+        raise HTTPException(status_code=503, detail="Multi-step agent workflows require the configured PostgreSQL shared runtime.")
+    steps = [step.model_dump(mode="json") for step in payload.steps]
+    try:
+        approval = AGENT_APPROVALS.create_workflow(owner, payload.goal, steps)
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "30"}) from exc
+    approval["approval_url"] = f"/api/v1/agents/tasks/{approval['approval_id']}"
+    approval["approve_url"] = f"/api/v1/agents/tasks/{approval['approval_id']}/approve"
+    approval["notice"] = "This workflow is paused. Review every step and explicitly approve it before execution."
+    return approval
+
+
 @app.post("/api/v1/agents/tasks", status_code=202)
 def submit_agent_task(payload: AgentTaskSubmissionRequest, owner: str = Depends(guard)) -> dict:
     """Create a tenant-owned proposal; no worker starts before explicit approval."""
