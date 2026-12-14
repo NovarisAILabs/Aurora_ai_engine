@@ -988,6 +988,28 @@ def approve_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
             "notice": "Approval accepted. Paid inference remains disabled for this agent workflow."}
 
 
+@app.post("/api/v1/agents/tasks/{approval_id}/steps/{ordinal}/approve")
+def approve_agent_step(approval_id: str, ordinal: int, owner: str = Depends(guard)) -> dict:
+    if JOB_BACKEND != "postgres" or not hasattr(AGENT_APPROVALS, "approve_workflow_step"):
+        raise HTTPException(status_code=503, detail="Step checkpoints require the PostgreSQL shared runtime.")
+    if ordinal < 1 or ordinal > 12:
+        raise HTTPException(status_code=422, detail="Step ordinal must be between 1 and 12.")
+    if not AGENT_APPROVALS.approve_workflow_step(owner, approval_id, ordinal):
+        raise HTTPException(status_code=409, detail="This step is not waiting for your approval.")
+    return {"approval_id": approval_id, "step": ordinal, "state": "queued"}
+
+
+@app.post("/api/v1/agents/tasks/{approval_id}/steps/{ordinal}/reject")
+def reject_agent_step(approval_id: str, ordinal: int, owner: str = Depends(guard)) -> dict:
+    if JOB_BACKEND != "postgres" or not hasattr(AGENT_APPROVALS, "reject_workflow_step"):
+        raise HTTPException(status_code=503, detail="Step checkpoints require the PostgreSQL shared runtime.")
+    if ordinal < 1 or ordinal > 12:
+        raise HTTPException(status_code=422, detail="Step ordinal must be between 1 and 12.")
+    if not AGENT_APPROVALS.reject_workflow_step(owner, approval_id, ordinal):
+        raise HTTPException(status_code=409, detail="This workflow is not waiting for step approval.")
+    return {"approval_id": approval_id, "step": ordinal, "state": "rejected"}
+
+
 @app.post("/api/v1/agents/tasks/{approval_id}/cancel")
 def cancel_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
     """Cancel a queued PostgreSQL-backed agent task before its worker claims it."""
@@ -996,6 +1018,10 @@ def cancel_agent_task(approval_id: str, owner: str = Depends(guard)) -> dict:
     record = AGENT_APPROVALS.get(owner, approval_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Agent task not found.")
+    if isinstance(record.get("request"), dict) and "agent_workflow" in record["request"]:
+        if not AGENT_APPROVALS.cancel_workflow(owner, approval_id):
+            raise HTTPException(status_code=409, detail="The workflow is running or has reached a terminal state.")
+        return {"approval_id": approval_id, "state": "cancelled"}
     if record.get("job_id"):
         if not JOB_STORE.cancel(owner, record["job_id"]):
             raise HTTPException(status_code=409, detail="The task is already running or has reached a terminal state.")
