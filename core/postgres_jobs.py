@@ -233,6 +233,18 @@ class PostgresJobStore:
         path = Path(result_path).resolve()
         if not path.is_relative_to(self.output_dir) or not path.is_file():
             raise ValueError("Job artifact path is outside the managed output directory.")
+        stored_path = str(path)
+        uploaded = None
+        if self.artifact_store:
+            with self._connect() as db:
+                owner = db.execute("SELECT owner_digest FROM aurora_creation_jobs WHERE job_id=%s", (job_id,)).fetchone()
+            if not owner:
+                return False
+            uploaded = self.artifact_store.upload_file(
+                path, tenant_id=owner["owner_digest"], job_id=job_id,
+                filename=filename, content_type=media_type,
+            )
+            stored_path = "s3://" + str(uploaded["bucket"]) + "/" + str(uploaded["key"])
         now = time.time()
         with self._connect() as db:
             row = db.execute("""
@@ -242,11 +254,16 @@ class PostgresJobStore:
                 WHERE job_id=%s AND state='running'
                   AND ((lease_token IS NULL AND %s::text IS NULL) OR lease_token=%s)
                 RETURNING job_id
-            """, (now,str(path),str(filename)[:255],str(media_type)[:120],int(size_bytes),
+            """, (now,stored_path,str(filename)[:255],str(media_type)[:120],int(size_bytes),
                   (provider or "")[:100],str(artifact_status)[:40],int(duration_ms),
                   job_id,lease_token,lease_token)).fetchone()
             if row:
                 self._queue_webhook_event(db, job_id, "job.completed")
+        if row and uploaded:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
         return row is not None
 
     def fail(self, job_id: str, error: str, lease_token: str | None = None) -> bool:
