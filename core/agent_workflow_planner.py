@@ -15,20 +15,20 @@ _MAX_GOAL = 1000
 _MAX_STEPS = 12
 
 def _clean_topic(value: str) -> str:
-    return re.sub(r"\\s+", " ", value).strip(" .?!,;:")
+    return re.sub(r"\s+", " ", value).strip(" .?!,;:")
 
 def _extract_math_expression(goal: str) -> str | None:
-    match = re.search(r"(?:calculate|compute|evaluate|work out|what is|what's)\\s+(.+?)(?:[?.!]|$)", goal, re.I)
+    match = re.search(r"(?:calculate|compute|evaluate|work out|what is|what's)\s+(.+?)(?:[?.!]|$)", goal, re.I)
     if not match:
         return None
     candidate = match.group(1).strip().replace("×", "*").replace("÷", "/")
-    candidate = re.sub(r"\\s+(?:and then|then|and summarize|and give me the statistics).*$", "", candidate, flags=re.I)
+    candidate = re.sub(r"\s+(?:and then|then|and summarize|and give me the statistics).*$", "", candidate, flags=re.I)
     if not candidate or len(candidate) > 400:
         return None
     # Only accept arithmetic characters, digits, whitespace, decimal points,
     # parentheses, exponentiation and the named math functions supported by the
     # evaluator. The executor performs the authoritative validation as well.
-    if not re.fullmatch(r"[0-9\\s.+*/()%^-]+", candidate):
+    if not re.fullmatch(r"[0-9\s.+*/()%^-]+", candidate):
         return None
     return candidate
 
@@ -69,7 +69,7 @@ def plan_workflow(goal: str, context: dict[str, Any] | None = None) -> dict[str,
         explanation = "Recognized a mathematical task and mapped it to the safe math tools."
 
     elif any(term in lowered for term in ("quiz", "practice questions", "test me")):
-        topic = _extract_topic(normalized, (r"(?:quiz|practice questions|test me)\\s+(?:on|about|for)\\s+(.+?)(?:[?.!]|$)", r"(?:quiz me on)\\s+(.+?)(?:[?.!]|$)"))
+        topic = _extract_topic(normalized, (r"(?:quiz|practice questions|test me)\s+(?:on|about|for)\s+(.+?)(?:[?.!]|$)", r"(?:quiz me on)\s+(.+?)(?:[?.!]|$)"))
         if not topic:
             topic = _clean_topic(str(context.get("topic", "")))
         if not topic:
@@ -84,7 +84,7 @@ def plan_workflow(goal: str, context: dict[str, Any] | None = None) -> dict[str,
             explanation = "Recognized a quiz request and selected the education quiz tool."
 
     elif any(term in lowered for term in ("teach me", "lesson", "explain", "learn about")):
-        topic = _extract_topic(normalized, (r"(?:teach me|lesson (?:on|about)|explain|learn about)\\s+(.+?)(?:[?.!]|$)",))
+        topic = _extract_topic(normalized, (r"(?:teach me|lesson (?:on|about)|explain|learn about)\s+(.+?)(?:[?.!]|$)",))
         if not topic:
             topic = _clean_topic(str(context.get("topic", "")))
         if not topic:
