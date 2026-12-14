@@ -239,3 +239,17 @@ class AgentTaskSubmissionRequest(BaseModel):
 class WebhookSubscriptionRequest(BaseModel):
     """HTTPS endpoint for signed job lifecycle notifications."""
     url: str = Field(min_length=12, max_length=2048)
+
+
+class AgentWorkflowPlanRequest(BaseModel):
+    """Natural-language goal and caller-supplied facts for deterministic planning."""
+    goal: str = Field(min_length=1, max_length=1000)
+    inputs: Dict[str, Any] = Field(default_factory=dict)
+    approval_checkpoints: bool = False
+
+    @model_validator(mode="after")
+    def limit_planner_inputs(self):
+        size = len(json.dumps(self.inputs, ensure_ascii=False).encode("utf-8"))
+        if size > 100_000:
+            raise ValueError("Planner inputs exceed the 100 KB limit.")
+        return self
