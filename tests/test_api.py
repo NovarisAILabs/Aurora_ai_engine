@@ -633,3 +633,39 @@ def test_intelligent_agent_planner_validates_context_and_goal_limits():
         plan_workflow("Analyze metrics", ["not", "an", "object"])
     with pytest.raises(ValueError, match="100 KB"):
         plan_workflow("Analyze metrics", {"large": "x" * 110_000})
+
+def test_agent_plan_workflow_api_returns_reviewable_math_plan():
+    response = client.post("/api/v1/agents/plan-workflow", json={
+        "goal": "Calculate 25 * 4 and summarize the statistics"
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "ready_for_review"
+    assert body["execution"]["submitted"] is False
+    assert body["execution"]["started"] is False
+    assert len(body["steps"]) == 2
+    assert body["submit_endpoint"] == "/api/v1/agents/workflows"
+
+
+def test_agent_plan_workflow_api_reports_missing_context():
+    response = client.post("/api/v1/agents/plan-workflow", json={
+        "goal": "Analyze business metrics"
+    })
+    assert response.status_code == 200
+    assert response.json()["status"] == "needs_input"
+    assert response.json()["missing_information"] == ["metrics"]
+
+
+def test_mcp_agent_plan_workflow_is_registered_and_non_executing():
+    response = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 25, "method": "tools/call",
+        "params": {"name": "aurora.agents.plan_workflow", "arguments": {
+            "goal": "Teach me photosynthesis"
+        }},
+    })
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["status"] == "ready_for_review"
+    assert result["structuredContent"]["execution"]["started"] is False
+
