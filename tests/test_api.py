@@ -531,7 +531,7 @@ def test_mcp_initialize_and_tools_list():
         "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
     })
     assert initialized.status_code == 200
-    assert initialized.json()["result"]["serverInfo"]["version"] == "2.2.0"
+    assert initialized.json()["result"]["serverInfo"]["version"] == "2.5.0"
     listed = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert listed.status_code == 200
     names = {tool["name"] for tool in listed.json()["result"]["tools"]}
