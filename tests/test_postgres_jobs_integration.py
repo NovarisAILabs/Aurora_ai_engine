@@ -6,12 +6,17 @@ from __future__ import annotations
 
 import os
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
 from pathlib import Path
 
 import pytest
 
 from core.postgres_jobs import PostgresJobStore
+
+
+def _independent_worker_claim(database_url, output_dir, worker_id, result_queue):
+    store = PostgresJobStore(database_url, output_dir)
+    result_queue.put(store.claim_next(worker_id, 60))
 
 
 @pytest.mark.skipif(not os.getenv("AURORA_TEST_POSTGRES_URL"), reason="PostgreSQL integration URL not configured")
@@ -21,9 +26,21 @@ def test_postgres_claim_contention_fencing_and_tenant_isolation(tmp_path: Path):
     first = store.create(tenant, {"n": 1}, "first", "code")
     second = store.create(tenant, {"n": 2}, "second", "code")
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        claims = list(pool.map(lambda worker: store.claim_next(worker, 60), ["worker-a", "worker-b"]))
-
+    context = multiprocessing.get_context("spawn")
+    result_queue = context.Queue()
+    workers = [
+        context.Process(
+            target=_independent_worker_claim,
+            args=(os.environ["AURORA_TEST_POSTGRES_URL"], str(tmp_path), worker_id, result_queue),
+        )
+        for worker_id in ("worker-a", "worker-b")
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=20)
+        assert worker.exitcode == 0
+    claims = [result_queue.get(timeout=5) for _ in workers]
     claims = [claim for claim in claims if claim is not None]
     assert len(claims) == 2
     assert {claim["job_id"] for claim in claims} == {first, second}
