@@ -20,11 +20,22 @@ ALLOWED_WORKFLOW_TOOLS = {
 
 def _resolve_references(value: Any, context: dict[str, Any]) -> Any:
     if isinstance(value, dict):
-        if set(value) == {"$ref"}:
+        if "$ref" in value and set(value).issubset({"$ref", "path"}):
             ref = str(value["$ref"])
             if ref not in context:
                 raise ValueError(f"Step output reference {ref!r} is not available.")
-            return context[ref]
+            resolved = context[ref]
+            path = value.get("path", [])
+            if not isinstance(path, list) or len(path) > 8:
+                raise ValueError("Step reference paths must be arrays of at most 8 items.")
+            for part in path:
+                if isinstance(resolved, dict) and isinstance(part, str) and part in resolved:
+                    resolved = resolved[part]
+                elif isinstance(resolved, list) and isinstance(part, int) and 0 <= part < len(resolved):
+                    resolved = resolved[part]
+                else:
+                    raise ValueError(f"Step output path {path!r} could not be resolved.")
+            return resolved
         return {key: _resolve_references(item, context) for key, item in value.items()}
     if isinstance(value, list):
         return [_resolve_references(item, context) for item in value]
