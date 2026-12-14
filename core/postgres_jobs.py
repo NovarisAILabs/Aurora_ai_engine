@@ -132,6 +132,32 @@ class PostgresJobStore:
                 (uuid.uuid4().hex, subscription["subscription_id"], event_key, event_type,
                  encoded, now, now, now))
 
+    @staticmethod
+    def _sync_agent_task(db, job_id: str, state: str, error: str | None = None,
+                         worker_id: str | None = None, lease_token: str | None = None,
+                         lease_expires_at: float | None = None, filename: str | None = None) -> None:
+        """Keep the durable agent journal in the same transaction as its creation job."""
+        table = db.execute("SELECT to_regclass('aurora_agent_tasks') AS table_name").fetchone()
+        if not table or not table["table_name"]:
+            return
+        task = db.execute("SELECT task_id,state FROM aurora_agent_tasks WHERE job_id=%s", (job_id,)).fetchone()
+        if not task or task["state"] in {"completed","failed","cancelled","rejected"}:
+            return
+        now = time.time()
+        db.execute("UPDATE aurora_agent_tasks SET state=%s,updated_at=%s,error=%s WHERE task_id=%s",
+                   (state,now,(error or "")[:500] or None,task["task_id"]))
+        output = {"job_id":job_id,"job_state":state,"filename":filename}
+        db.execute("""UPDATE aurora_agent_steps SET state=%s,updated_at=%s,output_json=%s::jsonb,
+            error=%s,lease_owner=%s,lease_token=%s,lease_expires_at=%s
+            WHERE task_id=%s AND action='creation_job'""",
+            (state,now,json.dumps(output), (error or "")[:500] or None,worker_id,lease_token,
+             lease_expires_at,task["task_id"]))
+        if task["state"] != state:
+            db.execute("""INSERT INTO aurora_agent_events(event_id,task_id,event_type,payload_json,created_at)
+                VALUES(%s,%s,%s,%s::jsonb,%s)""",
+                (uuid.uuid4().hex,task["task_id"],"task."+state,
+                 json.dumps({"job_id":job_id,"error":(error or "")[:300] or None}),now))
+
     def migration_completed(self, migration_key: str) -> bool:
         with self._connect() as db:
             row = db.execute("SELECT 1 FROM aurora_runtime_migrations WHERE migration_key=%s",
@@ -286,6 +312,8 @@ class PostgresJobStore:
             """, (now, token, str(worker_id)[:120], now+max(30,int(lease_seconds)), row["job_id"])).fetchone()
             if not changed:
                 return None
+            self._sync_agent_task(db, row["job_id"], "running", worker_id=str(worker_id)[:120],
+                                  lease_token=token, lease_expires_at=now+max(30,int(lease_seconds)))
         payload = row["request_json"]
         if not isinstance(payload, dict):
             payload = json.loads(payload)
@@ -314,6 +342,7 @@ class PostgresJobStore:
             """, (now, now)).fetchall()
             for row in rows:
                 self._queue_webhook_event(db, row["job_id"], "job.failed")
+                self._sync_agent_task(db, row["job_id"], "failed", "The worker lease expired before the job completed.")
         return len(rows)
 
     def complete(self, job_id: str, result_path: str, filename: str, media_type: str,
@@ -348,6 +377,7 @@ class PostgresJobStore:
                   job_id,lease_token,lease_token)).fetchone()
             if row:
                 self._queue_webhook_event(db, job_id, "job.completed")
+                self._sync_agent_task(db, job_id, "completed", filename=filename)
         if uploaded and not row:
             try:
                 self.artifact_store.delete(str(uploaded["key"]))
@@ -371,6 +401,7 @@ class PostgresJobStore:
             """, (time.time(),str(error)[:500],job_id,lease_token,lease_token)).fetchone()
             if row:
                 self._queue_webhook_event(db, job_id, "job.failed")
+                self._sync_agent_task(db, job_id, "failed", str(error)[:500])
         return row is not None
 
     def fail_queued(self, job_id: str, error: str) -> None:
@@ -381,6 +412,7 @@ class PostgresJobStore:
             """, (time.time(),str(error)[:500],job_id)).fetchone()
             if row:
                 self._queue_webhook_event(db, job_id, "job.failed")
+                self._sync_agent_task(db, job_id, "failed", str(error)[:500])
 
     def cancel(self, owner_id: str, job_id: str) -> bool:
         with self._connect() as db:
@@ -390,6 +422,7 @@ class PostgresJobStore:
             """, (time.time(),job_id,self._owner_digest(owner_id))).fetchone()
             if row:
                 self._queue_webhook_event(db, job_id, "job.cancelled")
+                self._sync_agent_task(db, job_id, "cancelled")
         return row is not None
 
     def fail_interrupted(self) -> int:
