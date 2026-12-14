@@ -1,8 +1,8 @@
 """PostgreSQL-backed tenant-scoped agent approvals and durable execution journal.
 
-The first execution adapter deliberately delegates artifact generation to the
-existing shared creation-job queue. It journals that handoff as a durable step;
-it does not claim to be a general-purpose autonomous tool runner.
+The shared approval store provides durable task records and a base step journal.
+The multi-step executor and leased workflow state machine live in
+core.postgres_agent_workflows and core.agent_executor.
 """
 from __future__ import annotations
 
