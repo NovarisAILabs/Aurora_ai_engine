@@ -142,6 +142,20 @@ class PostgresAgentStore:
             db.execute("UPDATE aurora_agent_steps SET state='failed',updated_at=%s,error='Task handoff failed.' WHERE task_id=%s AND state='queued'",(now,approval_id))
             self._event(db,approval_id,"task.failed",{"reason":"handoff_failed"})
 
+
+    def cancel(self, owner: str, approval_id: str) -> bool:
+        now=time.time()
+        with self._connect() as db:
+            row=db.execute("""UPDATE aurora_agent_tasks SET state='cancelled',updated_at=%s
+                WHERE task_id=%s AND owner_digest=%s AND state IN ('queued','approved')
+                RETURNING task_id""",(now,approval_id,self._owner(owner))).fetchone()
+            if not row:
+                return False
+            db.execute("UPDATE aurora_agent_steps SET state='cancelled',updated_at=%s WHERE task_id=%s AND state='queued'",
+                       (now,approval_id))
+            self._event(db,approval_id,"task.cancelled",{})
+        return True
+
     def sync_job_status(self, approval_id: str, job: dict[str, Any] | None):
         if not job: return
         state_map={"queued":"queued","running":"running","completed":"completed","failed":"failed","cancelled":"cancelled"}
@@ -178,7 +192,10 @@ class PostgresAgentStore:
             for row in rows:
                 item=dict(row)
                 state=item["state"]
-                if state=="approved": state="failed"
+                if state=="approved":
+                    state="failed"
+                elif state=="submitted":
+                    state="queued"
                 db.execute("""INSERT INTO aurora_agent_tasks
                     (task_id,owner_digest,goal,request_json,state,created_at,updated_at,expires_at,job_id,error)
                     VALUES(%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
@@ -186,5 +203,13 @@ class PostgresAgentStore:
                     (item["approval_id"],item["owner_digest"],item["goal"],item["request_json"],state,
                      item["created_at"],item["updated_at"],item["expires_at"],item.get("job_id"),
                      "Legacy approved task requires resubmission after migration." if item["state"]=="approved" else None))
+                if state == "queued" and item.get("job_id"):
+                    step_id=uuid.uuid4().hex
+                    db.execute("""INSERT INTO aurora_agent_steps
+                        (step_id,task_id,ordinal,action,state,input_json,idempotency_key,attempts,max_attempts,created_at,updated_at)
+                        VALUES(%s,%s,1,'creation_job','queued',%s::jsonb,%s,0,1,%s,%s)
+                        ON CONFLICT(task_id,ordinal) DO NOTHING""",
+                        (step_id,item["approval_id"],json.dumps({"job_id":item["job_id"]}),
+                         "creation-job:"+item["job_id"],item["created_at"],item["updated_at"]))
                 migrated+=1
         return {"tasks":migrated,"steps":0}
