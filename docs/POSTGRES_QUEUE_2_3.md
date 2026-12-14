@@ -1,25 +1,44 @@
-# PostgreSQL queue adapter foundation (2.3)
+# Shared PostgreSQL job runtime (2.3)
 
-`core/postgres_jobs.py` adds a PostgreSQL-backed leased queue implementation for deployments preparing to move beyond the single-host SQLite broker.
+This release adds an opt-in shared job runtime. SQLite remains the default. PostgreSQL is selected explicitly and requires a shared PostgreSQL database plus S3-compatible object storage (AWS S3, Cloudflare R2, or MinIO).
 
-## Implemented queue primitives
+## Runtime components
 
-- Tenant ownership is stored as SHA-256 digests, not bearer credentials.
-- Per-tenant active-job admission is serialized with a transaction-scoped advisory lock.
-- Workers claim work atomically with `FOR UPDATE SKIP LOCKED`, allowing concurrent worker processes to avoid duplicate claims.
-- Every leased claim receives a fresh fencing token; heartbeat, completion and failure updates require the matching token.
-- Lease expiry is terminal by default. The adapter does not automatically replay possibly billable provider work.
-- Queue state, ownership, attempts, lease data and artifact metadata are stored in PostgreSQL.
-- Expired rows are purged, with best-effort cleanup only for paths contained in the configured output directory.
+- `core/postgres_jobs.py`: tenant-digested queue, advisory-lock admission, atomic `FOR UPDATE SKIP LOCKED` claims, worker lease tokens/fencing, heartbeat and terminal lease-expiry handling.
+- `core/postgres_webhooks.py`: PostgreSQL subscription store and retryable delivery outbox. Job completion/failure/cancellation lifecycle events are inserted into the same PostgreSQL transaction as the job state change.
+- `core/object_storage.py`: S3-compatible artifact upload/download/delete with tenant/job-scoped keys and prefix traversal guards.
+- `main.py` and `worker.py`: explicit backend selection; both API and standalone worker use the same selected store. Job download endpoints retrieve shared objects into temporary response files and clean them after sending.
+- PostgreSQL integration tests exercise independent worker processes, lease fencing, tenant isolation, atomic webhook events, and object-storage handoff.
 
-## Important integration boundary
+## Configuration
 
-This is an adapter implementation, not yet the active production backend. The current FastAPI runtime still constructs the SQLite `JobStore`, and the webhook subscription/outbox implementation is still SQLite-backed. The adapter also stores local artifact paths; it does not make those files visible across hosts.
+Keep the default SQLite mode unless you have provisioned and tested shared services.
 
-Do not set a database URL and assume horizontal deployment is enabled. Before activating this backend in production, the next integration change must:
-1. wire an explicit backend selector into the API and worker entry points;
-2. move webhook subscriptions and the transactional lifecycle outbox onto the same shared database (or implement a reliable bridge);
-3. add S3-compatible artifact upload/download and switch download responses away from local `FileResponse`;
-4. run PostgreSQL integration tests with two independent worker processes, including lease fencing, tenant isolation, concurrent claim contention, cancellation and expiry.
+```bash
+AURORA_JOB_BACKEND=postgres
+AURORA_SHARED_DATABASE_URL=postgresql://...
+AURORA_OBJECT_STORAGE_BUCKET=your-bucket
+AURORA_OBJECT_STORAGE_ENDPOINT=https://<account-or-endpoint>
+AURORA_OBJECT_STORAGE_ACCESS_KEY_ID=...
+AURORA_OBJECT_STORAGE_SECRET_ACCESS_KEY=...
+AURORA_OBJECT_STORAGE_REGION=auto
+AURORA_OBJECT_STORAGE_PREFIX=aurora-artifacts
+AURORA_WEBHOOK_ALLOWED_HOSTS=hooks.example.com
+AURORA_JOB_DISPATCH_MODE=external
+```
 
-The adapter imports psycopg lazily. SQLite-only installations do not need to import this module. A PostgreSQL integration test requires a disposable PostgreSQL instance; no live database, paid service or credentials are provisioned by this change.
+Set the same database and object-storage configuration on every API and worker process. Keep credentials in the hosting platform's secret manager; never commit them.
+
+## Existing SQLite data migration
+
+If `AURORA_STATE_DIR/creation_jobs.sqlite3` exists, PostgreSQL startup refuses to silently ignore it. Review backups and provision PostgreSQL/object storage first, then set `AURORA_MIGRATE_SQLITE_STATE=true` for the migration startup. It copies tenant-scoped job records, uploads completed local artifacts to object storage, marks previously running jobs failed rather than replaying possibly billable work, and migrates webhook subscriptions/outbox rows. Remove the migration flag after a successful migration. Keep the original SQLite file as a backup until the migrated data has been verified.
+
+The migration is idempotent for row IDs, but it is not a substitute for a tested backup/restore plan. Run it once under controlled maintenance and verify counts and sample downloads before routing traffic.
+
+## Safety and remaining boundaries
+
+- PostgreSQL queue and webhook state are shared across API/worker hosts; generated artifacts are stored in shared object storage.
+- The agent-approval store and other local runtime state remain SQLite-backed in this release. Do not describe the entire platform as fully stateless or fully horizontally scalable yet.
+- A lease expiry is terminal; no automatic replay is attempted because provider work may already have incurred cost.
+- No credentials, database, bucket, or production resources are provisioned by this code change. SQLite remains active until the operator explicitly selects PostgreSQL and supplies valid service configuration.
+- The webhook dispatcher can run on multiple API replicas; row-level locking prevents two dispatchers from claiming the same due delivery concurrently.
