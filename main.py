@@ -1377,8 +1377,19 @@ def download_creation_job(job_id: str, owner: str = Depends(guard)) -> FileRespo
         if existing["state"] != "completed":
             raise HTTPException(status_code=409, detail=f"Creation job is {existing['state']}.")
         raise HTTPException(status_code=410, detail="The generated artifact is no longer available.")
+    artifact_path = record.get("result_path")
+    if record.get("object_key"):
+        if not getattr(JOB_STORE, "artifact_store", None):
+            raise HTTPException(status_code=503, detail="Shared artifact storage is unavailable.")
+        artifact_path = str(OUTPUT_DIR / ("download-" + uuid.uuid4().hex + ".bin"))
+        try:
+            JOB_STORE.artifact_store.download_file(record["object_key"], artifact_path)
+        except Exception as exc:
+            safe_unlink(Path(artifact_path))
+            log.exception("Could not retrieve shared job artifact [%s]", job_id)
+            raise HTTPException(status_code=503, detail="The generated artifact is temporarily unavailable.") from exc
     return FileResponse(
-        path=record["result_path"],
+        path=artifact_path,
         media_type=record["media_type"] or "application/octet-stream",
         filename=record["filename"] or "aurora-artifact",
         headers={
@@ -1388,6 +1399,7 @@ def download_creation_job(job_id: str, owner: str = Depends(guard)) -> FileRespo
             "X-Aurora-File-Size-Bytes": str(record["size_bytes"] or 0),
             "X-Request-ID": uuid.uuid4().hex[:12],
         },
+        background=BackgroundTask(safe_unlink, Path(artifact_path)) if record.get("object_key") else None,
     )
 
 
