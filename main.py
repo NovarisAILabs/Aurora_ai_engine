@@ -68,6 +68,7 @@ from core.learning_engine import build_lesson, build_quiz
 from core.support_engine import answer_from_knowledge
 from core.business_engine import analyze_metrics
 from core.agent_runtime import plan_agent_task
+from core.agent_planner import plan_agent_workflow
 from core.audio_engine import synthesize_speech
 from core.media_intelligence import inspect_media, resolve_media_ref, store_media
 from core.observability import RUNTIME_METRICS
@@ -81,7 +82,7 @@ from core.runtime import (
 )
 from core.validator import ValidationError, Validator
 from schemas import (
-    AgentPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
+    AgentPlanRequest, AgentWorkflowPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
     AgentTaskSubmissionRequest, AgentWorkflowSubmissionRequest, WebhookSubscriptionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
     ResearchSearchRequest, SpeechRequest, SupportAnswerRequest, TranslationBatchRequest,
     TranslationDocumentRequest, TranslationRequest, WorkflowCreationRequest,
@@ -898,6 +899,15 @@ def agents_plan(payload: AgentPlanRequest, _: str = Depends(guard)) -> dict:
     """Create a bounded internal task plan; does not execute external side effects."""
     try:
         return plan_agent_task(payload.goal, payload.actions)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/agents/plan-workflow")
+def agents_plan_workflow(payload: AgentWorkflowPlanRequest, _: str = Depends(guard)) -> dict:
+    """Plan a validated, bounded multi-step workflow without starting execution."""
+    try:
+        return plan_agent_workflow(payload.goal, payload.inputs, payload.approval_checkpoints)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
