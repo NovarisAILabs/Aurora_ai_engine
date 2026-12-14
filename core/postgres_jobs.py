@@ -81,6 +81,50 @@ class PostgresJobStore:
             db.execute("CREATE INDEX IF NOT EXISTS aurora_jobs_claim_idx ON aurora_creation_jobs(state, created_at) WHERE state='queued'")
             db.execute("CREATE INDEX IF NOT EXISTS aurora_jobs_owner_idx ON aurora_creation_jobs(owner_digest, created_at DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS aurora_jobs_lease_idx ON aurora_creation_jobs(state, lease_expires_at)")
+            db.execute("""CREATE TABLE IF NOT EXISTS webhook_subscriptions(
+                subscription_id TEXT PRIMARY KEY, owner_digest TEXT NOT NULL, target_url TEXT NOT NULL,
+                signing_secret TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL,
+                active BOOLEAN NOT NULL DEFAULT TRUE)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS webhook_outbox(
+                delivery_id TEXT PRIMARY KEY, subscription_id TEXT NOT NULL REFERENCES webhook_subscriptions(subscription_id),
+                event_key TEXT NOT NULL, event_type TEXT NOT NULL, payload_json JSONB NOT NULL,
+                state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at DOUBLE PRECISION NOT NULL, created_at DOUBLE PRECISION NOT NULL,
+                updated_at DOUBLE PRECISION NOT NULL, last_status INTEGER, last_error TEXT,
+                UNIQUE(subscription_id,event_key))""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_webhook_due ON webhook_outbox(state,next_attempt_at)")
+
+
+    @staticmethod
+    def _queue_webhook_event(db, job_id: str, event_type: str) -> None:
+        job = db.execute(
+            "SELECT owner_digest,title,engine_type,state FROM aurora_creation_jobs WHERE job_id=%s",
+            (job_id,),
+        ).fetchone()
+        if not job:
+            return
+        subscriptions = db.execute(
+            "SELECT subscription_id FROM webhook_subscriptions WHERE owner_digest=%s AND active=TRUE",
+            (job["owner_digest"],),
+        ).fetchall()
+        if not subscriptions:
+            return
+        now = time.time()
+        payload = {
+            "id": uuid.uuid4().hex, "type": event_type, "created_at": int(now),
+            "data": {"job_id": job_id, "title": job["title"], "engine": job["engine_type"],
+                     "state": job["state"], "status_url": f"/api/v1/jobs/{job_id}"},
+        }
+        event_key = f"{job_id}:{event_type}"
+        encoded = json.dumps(payload, ensure_ascii=False)
+        for subscription in subscriptions:
+            db.execute("""INSERT INTO webhook_outbox
+                (delivery_id,subscription_id,event_key,event_type,payload_json,state,attempts,
+                 next_attempt_at,created_at,updated_at)
+                VALUES(%s,%s,%s,%s,%s::jsonb,'queued',0,%s,%s,%s)
+                ON CONFLICT(subscription_id,event_key) DO NOTHING""",
+                (uuid.uuid4().hex, subscription["subscription_id"], event_key, event_type,
+                 encoded, now, now, now))
 
     def purge_expired(self) -> int:
         now = time.time()
