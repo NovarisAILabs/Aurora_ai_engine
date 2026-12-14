@@ -95,6 +95,10 @@ class PostgresJobStore:
                 updated_at DOUBLE PRECISION NOT NULL, last_status INTEGER, last_error TEXT,
                 UNIQUE(subscription_id,event_key))""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_webhook_due ON webhook_outbox(state,next_attempt_at)")
+            db.execute("""CREATE TABLE IF NOT EXISTS aurora_runtime_migrations(
+                migration_key TEXT PRIMARY KEY, completed_at DOUBLE PRECISION NOT NULL,
+                details_json JSONB NOT NULL DEFAULT '{}'::jsonb)""")
+
 
 
     @staticmethod
@@ -127,6 +131,18 @@ class PostgresJobStore:
                 ON CONFLICT(subscription_id,event_key) DO NOTHING""",
                 (uuid.uuid4().hex, subscription["subscription_id"], event_key, event_type,
                  encoded, now, now, now))
+
+    def migration_completed(self, migration_key: str) -> bool:
+        with self._connect() as db:
+            row = db.execute("SELECT 1 FROM aurora_runtime_migrations WHERE migration_key=%s",
+                             (str(migration_key),)).fetchone()
+        return row is not None
+
+    def mark_migration_completed(self, migration_key: str, details: dict[str, Any] | None = None) -> None:
+        with self._connect() as db:
+            db.execute("""INSERT INTO aurora_runtime_migrations(migration_key,completed_at,details_json)
+                VALUES(%s,%s,%s::jsonb) ON CONFLICT(migration_key) DO NOTHING""",
+                (str(migration_key),time.time(),json.dumps(details or {},ensure_ascii=False)))
 
     def migrate_from_sqlite(self, source_path: str | Path) -> dict[str, int]:
         """Copy a legacy SQLite queue; running jobs become failed, completed files are uploaded."""
