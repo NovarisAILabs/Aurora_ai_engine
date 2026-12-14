@@ -669,3 +669,26 @@ def test_mcp_agent_plan_workflow_is_registered_and_non_executing():
     assert result["structuredContent"]["status"] == "ready_for_review"
     assert result["structuredContent"]["execution"]["started"] is False
 
+
+
+def test_intelligent_agent_planner_accepts_supplied_support_and_metrics_context():
+    from core.agent_workflow_planner import plan_workflow
+    support = plan_workflow("Answer this support question", {
+        "question": "How do I reset my account?",
+        "knowledge": [{"title": "Reset guide", "text": "Use the account settings page."}],
+    })
+    metrics = plan_workflow("Analyze business metrics", {
+        "metrics": [{"name": "sales", "current": 120, "previous": 100}],
+    })
+    assert support["status"] == "ready_for_review"
+    assert support["steps"][0]["action"] == "aurora.support.answer"
+    assert metrics["status"] == "ready_for_review"
+    assert metrics["steps"][0]["action"] == "aurora.business.metrics"
+
+
+def test_intelligent_agent_planner_preserves_decimal_and_unicode_math():
+    from core.agent_workflow_planner import plan_workflow
+    decimal = plan_workflow("Calculate 3.5 + 2")
+    unicode_math = plan_workflow("Calculate 6 × 7")
+    assert decimal["steps"][0]["input"]["expression"] == "3.5 + 2"
+    assert unicode_math["steps"][0]["input"]["expression"] == "6 * 7"
