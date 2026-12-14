@@ -233,7 +233,7 @@ def test_math_summary_and_safe_formula_endpoints():
 
 
 def test_release_version_is_current():
-    assert client.get("/health").json()["version"] == "2.3.0"
+    assert client.get("/health").json()["version"] == "2.4.0"
 
 
 def test_provider_registry_is_exposed_without_secrets(monkeypatch):
