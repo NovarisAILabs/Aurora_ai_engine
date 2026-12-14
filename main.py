@@ -55,7 +55,7 @@ from core.object_storage import S3ArtifactStore
 from core.agent_approvals import AgentApprovalStore
 from core.webhooks import WebhookStore, deliver_one
 from core.postgres_webhooks import PostgresWebhookStore
-from core.postgres_agents import PostgresAgentStore
+from core.postgres_agent_workflows import PostgresWorkflowAgentStore
 from core.engine_registry import EngineRegistry
 from core.provider_registry import provider_snapshot
 from core.research_engine import ResearchProviderError, ResearchUnavailable, configured_research_providers, search as research_search
@@ -82,7 +82,7 @@ from core.runtime import (
 from core.validator import ValidationError, Validator
 from schemas import (
     AgentPlanRequest, AsyncCreationRequest, BusinessMetricsRequest, CreationRequest,
-    AgentTaskSubmissionRequest, WebhookSubscriptionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
+    AgentTaskSubmissionRequest, AgentWorkflowSubmissionRequest, WebhookSubscriptionRequest, EngineType, LanguageDetectionRequest, LessonRequest, QuizRequest, ResearchPackRequest,
     ResearchSearchRequest, SpeechRequest, SupportAnswerRequest, TranslationBatchRequest,
     TranslationDocumentRequest, TranslationRequest, WorkflowCreationRequest,
 )
@@ -161,7 +161,7 @@ else:
         if any(migrated_webhooks.values()):
             log.info("Migrated legacy webhook state: %s", migrated_webhooks)
 if JOB_BACKEND == "postgres":
-    AGENT_APPROVALS = PostgresAgentStore(
+    AGENT_APPROVALS = PostgresWorkflowAgentStore(
         SHARED_DATABASE_URL,
         retention_hours=env_int("AURORA_AGENT_APPROVAL_RETENTION_HOURS", 24),
     )
