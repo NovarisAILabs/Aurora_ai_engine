@@ -26,6 +26,10 @@ def test_executor_runs_only_allowlisted_deterministic_tools():
     assert result == 4
     with pytest.raises(ValueError, match="not enabled"):
         execute_agent_step("aurora.translation.translate", {"text": "hello"}, {})
+    with pytest.raises(ValueError, match="registered action contract"):
+        execute_agent_step("aurora.math.evaluate", {"expression": "2+2", "unexpected": True}, {})
+    with pytest.raises(ValueError, match="400 characters"):
+        execute_agent_step("aurora.math.evaluate", {"expression": "1" * 401}, {})
 
 
 def test_agent_workflow_schema_bounds_steps_and_action_types():
